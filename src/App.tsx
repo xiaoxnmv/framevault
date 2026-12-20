@@ -39,6 +39,24 @@ export function App() {
     return () => window.clearInterval(timer);
   }, []);
 
+  // Apply DaVinci Warm Amber theme, density, corner style, font scale, and custom accent hex.
+  useEffect(() => {
+    if (!config) return;
+    const root = document.documentElement;
+    root.setAttribute("data-theme", config.appearance.theme);
+    root.setAttribute("data-density", config.appearance.density);
+    root.setAttribute("data-corners", config.appearance.corners);
+    root.setAttribute("data-font-scale", String(config.appearance.font_scale_pct));
+    const hex = config.appearance.custom_accent_hex?.trim();
+    if (hex && /^#[0-9a-fA-F]{6}$/.test(hex)) {
+      root.style.setProperty("--desk-accent", hex);
+      root.style.setProperty("--desk-accent-hover", hex);
+    } else {
+      root.style.removeProperty("--desk-accent");
+      root.style.removeProperty("--desk-accent-hover");
+    }
+  }, [config?.appearance]);
+
   if (!config || !snapshot) {
     return (
       <div className="h-screen bg-desk-bg text-desk-muted flex items-center justify-center text-xs font-mono">
@@ -78,6 +96,9 @@ export function App() {
         clips={clips}
         activeGameName={snapshot.active_game_name}
         mode={snapshot.mode}
+        freeGb={snapshot.output_drive_free_gb}
+        lowDiskWarning={snapshot.low_disk_warning}
+        estimatedMinutes={snapshot.estimated_record_minutes}
         onMinimizeDestroy={() => api.minimizeToTrayDestroyWebview()}
       />
 
@@ -102,14 +123,18 @@ export function App() {
             onTrimmed={async () => {
               setClips(await api.listClips());
             }}
+            onUpdated={async (updated) => {
+              setPreviewClip(updated);
+              setClips(await api.listClips());
+            }}
           />
         ) : nav.kind === "dashboard" ? (
           <DashboardPage
             config={config}
             snapshot={snapshot}
             onToggleReplay={async () => setSnapshot(await api.toggleReplay())}
-            onSaveReplay={async () => {
-              await api.saveReplay().catch(() => {});
+            onSaveReplayDuration={async (secs) => {
+              await api.saveReplayDuration(secs).catch(() => {});
               setSnapshot(await api.getSnapshot());
               setClips(await api.listClips());
             }}
@@ -135,6 +160,15 @@ export function App() {
             clips={clips}
             onOpenClip={(clip) => setPreviewClip(clip)}
             onDeleteClip={handleDeleteClip}
+            onToggleFavorite={async (clip) => {
+              await api.updateClipInfo(clip.id, clip.title, clip.tags, !clip.favorite);
+              setClips(await api.listClips());
+            }}
+            onBatchDelete={async (ids) => {
+              const res = await api.batchDeleteClips(ids);
+              setClips(await api.listClips());
+              return res;
+            }}
             onRevealClip={(clip) => api.revealPath(clip.video_path)}
           />
         ) : (

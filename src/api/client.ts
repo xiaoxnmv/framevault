@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type {
   AppConfig,
   AudioDeviceList,
+  BatchDeleteResult,
   Bookmark,
   ClipMetadata,
   DriveInfo,
@@ -21,12 +22,28 @@ export const api = {
     invoke<ResolvedAppFile>("resolve_app_shortcut", { path }),
   toggleReplay: () => invoke<RuntimeSnapshot>("toggle_replay"),
   saveReplay: () => invoke<ClipMetadata>("save_replay"),
+  saveReplayDuration: (lastSeconds: number | null) =>
+    invoke<ClipMetadata>("save_replay_duration", { lastSeconds }),
   toggleRecording: () => invoke<RuntimeSnapshot>("toggle_recording"),
   toggleMicMute: () => invoke<RuntimeSnapshot>("toggle_mic_mute"),
   takeScreenshot: () => invoke<string>("take_screenshot"),
   addBookmark: (label?: string) => invoke<Bookmark>("add_bookmark", { label }),
   listClips: () => invoke<ClipMetadata[]>("list_clips"),
   getClipBookmarks: (clipId: string) => invoke<Bookmark[]>("get_clip_bookmarks", { clipId }),
+  updateClipInfo: (
+    clipId: string,
+    title: string | null,
+    tags: string[],
+    favorite: boolean
+  ) => invoke<ClipMetadata>("update_clip_info", { clipId, title, tags, favorite }),
+  batchDeleteClips: (clipIds: string[]) =>
+    invoke<BatchDeleteResult>("batch_delete_clips_cmd", { clipIds }),
+  exportBookmarks: (clipId: string, format: "chapters" | "csv") =>
+    invoke<string>("export_bookmarks", { clipId, format }),
+  exportConfigJson: () => invoke<string>("export_config_json"),
+  importConfigJson: (rawJson: string) =>
+    invoke<AppConfig>("import_config_json", { rawJson }),
+  resetConfig: () => invoke<AppConfig>("reset_config"),
   deleteClip: (clipId: string) => invoke<void>("delete_clip", { clipId }),
   trimClip: (clipId: string, startMs: number, endMs: number) =>
     invoke<ClipMetadata>("trim_clip", { clipId, startMs, endMs }),

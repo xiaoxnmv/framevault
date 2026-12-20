@@ -1,6 +1,8 @@
 import {
+  AlertTriangle,
   Film,
   Gamepad2,
+  HardDrive,
   LayoutDashboard,
   Minimize2,
   Monitor,
@@ -11,7 +13,10 @@ import type { AppConfig, ClipMetadata, SessionMode } from "../types/ipc";
 
 export type NavTarget =
   | { kind: "dashboard" }
-  | { kind: "settings"; tab?: "video" | "audio" | "storage" | "rules" }
+  | {
+      kind: "settings";
+      tab?: "video" | "audio" | "storage" | "rules" | "hotkeys" | "appearance";
+    }
   | { kind: "library"; gameFilter: string | null };
 
 interface SidebarProps {
@@ -21,6 +26,9 @@ interface SidebarProps {
   clips: ClipMetadata[];
   activeGameName: string;
   mode: SessionMode;
+  freeGb: number;
+  lowDiskWarning: boolean;
+  estimatedMinutes: number;
   onMinimizeDestroy: () => void;
 }
 
@@ -31,9 +39,13 @@ export function Sidebar({
   clips,
   activeGameName,
   mode,
+  freeGb,
+  lowDiskWarning,
+  estimatedMinutes,
   onMinimizeDestroy,
 }: SidebarProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isEn = locale === "en-US";
   // Merge configured game rules + games discovered from existing clips
   const gameCounts = new Map<string, number>();
   for (const clip of clips) {
@@ -194,8 +206,42 @@ export function Sidebar({
         })}
       </div>
 
-      {/* Footer: release WebView2 */}
-      <div className="p-2 border-t border-desk-border">
+      {/* Footer: disk health + release WebView2 */}
+      <div className="p-2 border-t border-desk-border space-y-2">
+        {freeGb > 0 && (
+          <div
+            className={`px-2.5 py-2 border text-[11px] font-mono space-y-1 ${
+              lowDiskWarning
+                ? "bg-desk-panel border-desk-warn text-desk-warn"
+                : "bg-desk-panel border-desk-border text-desk-muted"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5">
+                {lowDiskWarning ? (
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                ) : (
+                  <HardDrive className="w-3 h-3 shrink-0 text-desk-dim" />
+                )}
+                <span>{freeGb.toFixed(1)} GB</span>
+              </span>
+              <span className="text-desk-dim">
+                {estimatedMinutes > 0
+                  ? isEn
+                    ? `~${estimatedMinutes}m`
+                    : `约 ${estimatedMinutes}m`
+                  : ""}
+              </span>
+            </div>
+            {lowDiskWarning && (
+              <div className="text-[10px] leading-tight">
+                {isEn
+                  ? "Low space (warn only — never auto-deletes)"
+                  : "剩余空间较低（仅提醒，不自动删）"}
+              </div>
+            )}
+          </div>
+        )}
         <button
           onClick={onMinimizeDestroy}
           className="w-full flex items-center justify-center gap-2 px-2.5 py-2 text-xs text-desk-muted bg-desk-panel hover:bg-desk-raised hover:text-desk-text border border-desk-border"

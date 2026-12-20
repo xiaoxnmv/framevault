@@ -2,13 +2,112 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Default: DaVinci Warm Amber Editing Desk */
+:root,
+[data-theme="warm_amber"] {
+  --desk-bg: #11100f;
+  --desk-sidebar: #171614;
+  --desk-panel: #1c1b18;
+  --desk-raised: #24221e;
+  --desk-border: #302d27;
+  --desk-border-strong: #443f36;
+  --desk-text: #ece8e1;
+  --desk-muted: #a59e92;
+  --desk-dim: #736d63;
+  --desk-accent: #d99a2b;
+  --desk-accent-hover: #c2841c;
+  --desk-rec: #df4b4b;
+  --desk-ok: #3ea36c;
+  --desk-warn: #e5a93c;
+  --desk-radius: 0px;
+}
+
+[data-theme="darkroom_blue"] {
+  --desk-bg: #0e0f11;
+  --desk-sidebar: #131417;
+  --desk-panel: #181a1f;
+  --desk-raised: #1f2228;
+  --desk-border: #2a2e36;
+  --desk-border-strong: #383e49;
+  --desk-text: #e6e8ec;
+  --desk-muted: #949aa6;
+  --desk-dim: #686f7b;
+  --desk-accent: #3b82f6;
+  --desk-accent-hover: #2563eb;
+  --desk-rec: #e5484d;
+  --desk-ok: #30a46c;
+  --desk-warn: #e5a000;
+}
+
+[data-theme="shadowplay_green"] {
+  --desk-bg: #0f1110;
+  --desk-sidebar: #141715;
+  --desk-panel: #191d1a;
+  --desk-raised: #212622;
+  --desk-border: #2c332e;
+  --desk-border-strong: #3e4741;
+  --desk-text: #e7ece8;
+  --desk-muted: #96a39a;
+  --desk-dim: #67736b;
+  --desk-accent: #76b900;
+  --desk-accent-hover: #629b00;
+  --desk-rec: #e5484d;
+  --desk-ok: #76b900;
+  --desk-warn: #e5a000;
+}
+
+[data-theme="mono_contrast"] {
+  --desk-bg: #0b0b0b;
+  --desk-sidebar: #111111;
+  --desk-panel: #171717;
+  --desk-raised: #222222;
+  --desk-border: #2e2e2e;
+  --desk-border-strong: #484848;
+  --desk-text: #f3f3f3;
+  --desk-muted: #a8a8a8;
+  --desk-dim: #737373;
+  --desk-accent: #e5e5e5;
+  --desk-accent-hover: #cccccc;
+  --desk-rec: #e5484d;
+  --desk-ok: #30a46c;
+  --desk-warn: #e5a000;
+}
+
+[data-corners="soft"] {
+  --desk-radius: 6px;
+}
+
+[data-corners="soft"] button,
+[data-corners="soft"] input,
+[data-corners="soft"] select,
+[data-corners="soft"] section,
+[data-corners="soft"] table {
+  border-radius: 6px;
+}
+
+[data-font-scale="90"] {
+  font-size: 14.4px;
+}
+
+[data-font-scale="100"] {
+  font-size: 16px;
+}
+
+[data-font-scale="110"] {
+  font-size: 17.6px;
+}
+
+[data-density="compact"] .desk-pad {
+  padding: 0.9rem;
+}
+
 * {
   box-sizing: border-box;
 }
 
 body {
-  background-color: #0e0f11;
-  color: #e6e8ec;
+  background-color: var(--desk-bg);
+  color: var(--desk-text);
   font-feature-settings: "tnum" on;
 }
 
@@ -18,13 +117,13 @@ body {
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #131417;
+  background: var(--desk-sidebar);
 }
 ::-webkit-scrollbar-thumb {
-  background: #2a2e36;
+  background: var(--desk-border);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #383e49;
+  background: var(--desk-border-strong);
 }
 
 /* Lightweight view switch & click micro-transitions (GPU-only, zero JS overhead) */

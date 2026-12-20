@@ -5,21 +5,24 @@ export default {
     extend: {
       colors: {
         desk: {
-          bg: "#0e0f11",
-          sidebar: "#131417",
-          panel: "#181a1f",
-          raised: "#1f2228",
-          border: "#2a2e36",
-          borderStrong: "#383e49",
-          text: "#e6e8ec",
-          muted: "#949aa6",
-          dim: "#686f7b",
-          accent: "#3b82f6",
-          accentHover: "#2563eb",
-          rec: "#e5484d",
-          ok: "#30a46c",
-          warn: "#e5a000",
+          bg: "var(--desk-bg)",
+          sidebar: "var(--desk-sidebar)",
+          panel: "var(--desk-panel)",
+          raised: "var(--desk-raised)",
+          border: "var(--desk-border)",
+          borderStrong: "var(--desk-border-strong)",
+          text: "var(--desk-text)",
+          muted: "var(--desk-muted)",
+          dim: "var(--desk-dim)",
+          accent: "var(--desk-accent)",
+          accentHover: "var(--desk-accent-hover)",
+          rec: "var(--desk-rec)",
+          ok: "var(--desk-ok)",
+          warn: "var(--desk-warn)",
         },
+      },
+      borderRadius: {
+        desk: "var(--desk-radius)",
       },
       fontFamily: {
         sans: [

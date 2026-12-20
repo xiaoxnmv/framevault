@@ -17,7 +17,7 @@ interface DashboardPageProps {
   config: AppConfig;
   snapshot: RuntimeSnapshot;
   onToggleReplay: () => void;
-  onSaveReplay: () => void;
+  onSaveReplayDuration: (lastSeconds: number | null) => void;
   onToggleRecord: () => void;
   onToggleMicMute: () => void;
   onScreenshot: () => void;
@@ -30,7 +30,7 @@ export function DashboardPage({
   config,
   snapshot,
   onToggleReplay,
-  onSaveReplay,
+  onSaveReplayDuration,
   onToggleRecord,
   onToggleMicMute,
   onScreenshot,
@@ -45,6 +45,7 @@ export function DashboardPage({
     snapshot.mode === "replay_active" || snapshot.mode === "replay_and_recording";
   const recordOn =
     snapshot.mode === "recording" || snapshot.mode === "replay_and_recording";
+  const isPttMode = snapshot.effective.audio.mic_mode === "push_to_talk";
 
   const bufPct =
     snapshot.buffer.max_duration_ms > 0
@@ -91,7 +92,13 @@ export function DashboardPage({
                   : "border-desk-border text-desk-dim"
               }`}
             >
-              {replayOn ? t("common.running") : t("common.stopped")}
+              {snapshot.privacy_paused
+                ? isEn
+                  ? "Paused"
+                  : "隐私暂停"
+                : replayOn
+                  ? t("common.running")
+                  : t("common.stopped")}
             </span>
           </div>
           <span className="text-sm font-medium">{t("dash.instantReplay")}</span>
@@ -101,7 +108,7 @@ export function DashboardPage({
         </button>
 
         <button
-          onClick={onSaveReplay}
+          onClick={() => onSaveReplayDuration(null)}
           disabled={!replayOn}
           className="flex flex-col items-start p-3.5 border bg-desk-panel border-desk-border hover:border-desk-accent text-desk-text disabled:opacity-40 text-left"
         >
@@ -144,29 +151,45 @@ export function DashboardPage({
           </span>
         </button>
 
-        <button
-          onClick={onToggleMicMute}
-          className={`flex flex-col items-start p-3.5 border text-left ${
-            snapshot.mic_muted
-              ? "bg-desk-raised border-desk-warn text-desk-text"
-              : "bg-desk-panel border-desk-border hover:border-desk-borderStrong text-desk-muted hover:text-desk-text"
-          }`}
-        >
-          <div className="flex items-center justify-between w-full mb-2">
-            {snapshot.mic_muted ? (
-              <MicOff className="w-4 h-4 text-desk-warn" />
-            ) : (
-              <Mic className="w-4 h-4 text-desk-text" />
-            )}
-            <span className="text-[10px] font-mono text-desk-dim">
-              {snapshot.mic_muted ? t("common.muted") : t("common.on")}
+        {/* Hide global mute button when mic mode is Push-to-Talk (mutually exclusive by design). */}
+        {!isPttMode ? (
+          <button
+            onClick={onToggleMicMute}
+            className={`flex flex-col items-start p-3.5 border text-left ${
+              snapshot.mic_muted
+                ? "bg-desk-raised border-desk-warn text-desk-text"
+                : "bg-desk-panel border-desk-border hover:border-desk-borderStrong text-desk-muted hover:text-desk-text"
+            }`}
+          >
+            <div className="flex items-center justify-between w-full mb-2">
+              {snapshot.mic_muted ? (
+                <MicOff className="w-4 h-4 text-desk-warn" />
+              ) : (
+                <Mic className="w-4 h-4 text-desk-text" />
+              )}
+              <span className="text-[10px] font-mono text-desk-dim">
+                {snapshot.mic_muted ? t("common.muted") : t("common.on")}
+              </span>
+            </div>
+            <span className="text-sm font-medium">{t("dash.microphone")}</span>
+            <span className="text-[11px] font-mono text-desk-dim mt-0.5">
+              {config.hotkeys.toggle_mic_mute}
+            </span>
+          </button>
+        ) : (
+          <div className="flex flex-col items-start p-3.5 border bg-desk-panel border-desk-accent text-desk-text text-left">
+            <div className="flex items-center justify-between w-full mb-2">
+              <Mic className="w-4 h-4 text-desk-accent" />
+              <span className="text-[10px] font-mono text-desk-accent">PTT</span>
+            </div>
+            <span className="text-sm font-medium">
+              {isEn ? "Push-to-Talk" : "按住说话"}
+            </span>
+            <span className="text-[11px] font-mono text-desk-dim mt-0.5">
+              {config.hotkeys.push_to_talk || (isEn ? "Unbound" : "未绑定")}
             </span>
           </div>
-          <span className="text-sm font-medium">{t("dash.microphone")}</span>
-          <span className="text-[11px] font-mono text-desk-dim mt-0.5">
-            {config.hotkeys.toggle_mic_mute}
-          </span>
-        </button>
+        )}
 
         <button
           onClick={onScreenshot}
@@ -282,6 +305,26 @@ export function DashboardPage({
           <div className="text-[11px] font-mono text-desk-dim flex justify-between">
             <span>{t("dash.ram")} {formatBytes(snapshot.buffer.ram_used_bytes)}</span>
             <span>{t("dash.diskSpill")} {formatBytes(snapshot.buffer.disk_used_bytes)}</span>
+          </div>
+          <div className="pt-2 border-t border-desk-border flex items-center gap-1.5 flex-wrap">
+            <span className="text-[10px] text-desk-dim mr-1">
+              {isEn ? "Quick Save:" : "快速保存:"}
+            </span>
+            {[
+              { label: "30s", secs: 30 },
+              { label: "1m", secs: 60 },
+              { label: "5m", secs: 300 },
+              { label: isEn ? "All" : "全部", secs: null },
+            ].map((chip) => (
+              <button
+                key={chip.label}
+                disabled={!replayOn}
+                onClick={() => onSaveReplayDuration(chip.secs)}
+                className="px-2 py-0.5 text-[10px] font-mono bg-desk-bg hover:bg-desk-raised border border-desk-border hover:border-desk-accent text-desk-muted hover:text-desk-text disabled:opacity-40"
+              >
+                {chip.label}
+              </button>
+            ))}
           </div>
         </div>
       </div>

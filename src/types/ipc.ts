@@ -1,3 +1,36 @@
+export type ThemeId =
+  | "warm_amber"
+  | "darkroom_blue"
+  | "shadowplay_green"
+  | "mono_contrast";
+export type UiDensity = "comfortable" | "compact";
+export type CornerStyle = "sharp" | "soft";
+export type RateControlMode = "cbr" | "vbr" | "cqp";
+export type EncoderPreset = "fast" | "balanced" | "quality";
+export type MicMode = "always_on" | "muted" | "push_to_talk";
+export type ScreenshotMode = "save_and_copy" | "clipboard_only" | "save_only";
+export type ScreenshotFormat = "png" | "jpg";
+
+export interface AppearanceConfig {
+  theme: ThemeId;
+  custom_accent_hex: string | null;
+  density: UiDensity;
+  corners: CornerStyle;
+  font_scale_pct: number;
+}
+
+export interface ScreenshotConfig {
+  mode: ScreenshotMode;
+  format: ScreenshotFormat;
+  jpg_quality: number;
+  copy_to_clipboard: boolean;
+}
+
+export interface FeedbackConfig {
+  sound_enabled: boolean;
+  notify_on_save: boolean;
+}
+
 export type VideoContainer = "mp4" | "mkv";
 export type VideoCodec = "h264" | "hevc" | "av1";
 export type ResolutionPreset = "p720" | "p1080" | "p1440" | "p2160";
@@ -18,6 +51,10 @@ export interface AudioRoutingConfig {
   separate_format: SeparateAudioFormat;
   output_device_id: string | null;
   input_device_id: string | null;
+  mic_mode: MicMode;
+  game_gain_pct: number;
+  mic_gain_pct: number;
+  audio_bitrate_kbps: number;
 }
 
 export interface AudioDeviceInfo {
@@ -55,6 +92,8 @@ export interface GameRule {
   audio_preset_id: string | null;
   audio_override: AudioRoutingConfig | null;
   video_override: VideoOverride | null;
+  draw_mouse_override: boolean | null;
+  mic_mode_override: MicMode | null;
 }
 
 export interface StorageConfig {
@@ -62,6 +101,8 @@ export interface StorageConfig {
   cache_dir: string;
   warn_on_system_drive: boolean;
   max_cache_gb: number;
+  naming_template: string;
+  low_disk_warn_gb: number;
 }
 
 export interface VideoConfig {
@@ -71,6 +112,10 @@ export interface VideoConfig {
   fps: number;
   bitrate_kbps: number;
   target_monitor_id: string;
+  draw_mouse: boolean;
+  rate_control: RateControlMode;
+  cqp_level: number;
+  encoder_preset: EncoderPreset;
 }
 
 export interface ReplayConfig {
@@ -78,6 +123,7 @@ export interface ReplayConfig {
   duration_seconds: number;
   ram_budget_mb: number;
   disk_spill_enabled: boolean;
+  save_last_seconds: number | null;
 }
 
 export interface AutomationConfig {
@@ -86,6 +132,8 @@ export interface AutomationConfig {
   destroy_webview_on_close: boolean;
   auto_detect_fullscreen_games: boolean;
   game_rules: GameRule[];
+  rules_enabled: boolean;
+  privacy_pause_on_desktop: boolean;
 }
 
 export interface HotkeyConfig {
@@ -95,10 +143,14 @@ export interface HotkeyConfig {
   add_bookmark: string;
   toggle_window: string;
   toggle_mic_mute: string;
+  push_to_talk: string;
 }
 
 export interface AppConfig {
   language: string;
+  appearance: AppearanceConfig;
+  screenshot: ScreenshotConfig;
+  feedback: FeedbackConfig;
   storage: StorageConfig;
   video: VideoConfig;
   replay: ReplayConfig;
@@ -199,6 +251,14 @@ export interface ClipMetadata {
   separate_audio_tracks: AudioTrackFile[];
   profile_name: string;
   size_bytes: number;
+  title: string | null;
+  tags: string[];
+  favorite: boolean;
+}
+
+export interface BatchDeleteResult {
+  deleted_count: number;
+  skipped_locked_count: number;
 }
 
 export interface RuntimeSnapshot {
@@ -211,6 +271,10 @@ export interface RuntimeSnapshot {
   recording_elapsed_ms: number;
   speaker_level: number;
   mic_level: number;
+  output_drive_free_gb: number;
+  low_disk_warning: boolean;
+  estimated_record_minutes: number;
+  privacy_paused: boolean;
   last_screenshot_path: string | null;
   last_saved_clip: ClipMetadata | null;
   status_message: string;
