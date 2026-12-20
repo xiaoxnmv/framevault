@@ -158,29 +158,41 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     });
             }
             "save_replay_30" => {
-                let state = app.state::<AppState>();
-                match state.save_replay_duration(Some(30)) {
-                    Ok(_) => capture::play_feedback_chime(state.config.lock().feedback.sound_enabled),
-                    Err(err) => *state.status_message.lock() = err,
-                }
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    let state = handle.state::<AppState>();
+                    match state.save_replay_duration(Some(30)) {
+                        Ok(_) => capture::play_feedback_chime(state.config.lock().feedback.sound_enabled),
+                        Err(err) => *state.status_message.lock() = err,
+                    }
+                });
             }
             "save_replay_60" => {
-                let state = app.state::<AppState>();
-                match state.save_replay_duration(Some(60)) {
-                    Ok(_) => capture::play_feedback_chime(state.config.lock().feedback.sound_enabled),
-                    Err(err) => *state.status_message.lock() = err,
-                }
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    let state = handle.state::<AppState>();
+                    match state.save_replay_duration(Some(60)) {
+                        Ok(_) => capture::play_feedback_chime(state.config.lock().feedback.sound_enabled),
+                        Err(err) => *state.status_message.lock() = err,
+                    }
+                });
             }
             "save_replay" => {
-                let state = app.state::<AppState>();
-                match state.save_replay_duration(None) {
-                    Ok(_) => capture::play_feedback_chime(state.config.lock().feedback.sound_enabled),
-                    Err(err) => *state.status_message.lock() = err,
-                }
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    let state = handle.state::<AppState>();
+                    match state.save_replay_duration(None) {
+                        Ok(_) => capture::play_feedback_chime(state.config.lock().feedback.sound_enabled),
+                        Err(err) => *state.status_message.lock() = err,
+                    }
+                });
             }
             "toggle_record" => {
-                app.state::<AppState>().toggle_recording();
-                refresh_tray_menu(app);
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    handle.state::<AppState>().toggle_recording();
+                    refresh_tray_menu(&handle);
+                });
             }
             "screenshot" => {
                 let state = app.state::<AppState>();
@@ -273,39 +285,73 @@ pub fn run() {
             let hk = app.state::<AppState>().config.lock().hotkeys.clone();
             hotkeys::register_hotkeys(app.handle(), &hk);
 
-            // Lightweight foreground game detector loop (1.5s interval)
+            // Lightweight foreground game detector loop (1.5s interval) with real auto-record / auto-replay
             let detector_handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("game-detector".into())
-                .spawn(move || loop {
-                    std::thread::sleep(std::time::Duration::from_millis(1500));
-                    let windows = game_detector::enumerate_running_windows();
-                    let Some(fg) = windows.into_iter().find(|w| w.is_foreground) else {
-                        continue;
-                    };
-                    let state = detector_handle.state::<AppState>();
-                    let cfg = state.config.lock().clone();
-                    let matched = if cfg.automation.rules_enabled {
-                        cfg.automation.game_rules.iter().find(|r| {
-                            r.enabled && r.exe_name.eq_ignore_ascii_case(&fg.exe_name)
-                        })
-                    } else {
-                        None
-                    };
-                    if let Some(rule) = matched {
-                        *state.active_game_name.lock() = rule.display_name.clone();
-                        *state.active_exe_name.lock() = Some(rule.exe_name.clone());
-                        state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
-                    } else if cfg.automation.auto_detect_fullscreen_games && fg.is_fullscreen_like {
-                        let name = fg.exe_name.trim_end_matches(".exe").to_string();
-                        *state.active_game_name.lock() = name;
-                        *state.active_exe_name.lock() = Some(fg.exe_name.clone());
-                        state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
-                    } else if cfg.automation.privacy_pause_on_desktop {
-                        // Soft pause (does not clear replay cache).
-                        state.privacy_paused.store(true, std::sync::atomic::Ordering::Relaxed);
-                    } else {
-                        state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
+                .spawn(move || {
+                    let mut auto_recorded_rule_id: Option<String> = None;
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                        let windows = game_detector::enumerate_running_windows();
+                        let Some(fg) = windows.into_iter().find(|w| w.is_foreground) else {
+                            continue;
+                        };
+                        let state = detector_handle.state::<AppState>();
+                        let cfg = state.config.lock().clone();
+                        let matched = if cfg.automation.rules_enabled {
+                            cfg.automation.game_rules.iter().find(|r| {
+                                r.enabled && r.exe_name.eq_ignore_ascii_case(&fg.exe_name)
+                            })
+                        } else {
+                            None
+                        };
+
+                        if let Some(rule) = matched {
+                            *state.active_game_name.lock() = rule.display_name.clone();
+                            *state.active_exe_name.lock() = Some(rule.exe_name.clone());
+                            state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
+
+                            let want_replay = matches!(
+                                rule.action,
+                                config::GameRuleAction::Replay | config::GameRuleAction::Both
+                            );
+                            let want_record = matches!(
+                                rule.action,
+                                config::GameRuleAction::Record | config::GameRuleAction::Both
+                            );
+
+                            if want_replay && state.active_replay.lock().is_none() {
+                                state.toggle_replay();
+                                refresh_tray_menu(&detector_handle);
+                            }
+                            if want_record && state.active_recording.lock().is_none() {
+                                auto_recorded_rule_id = Some(rule.id.clone());
+                                state.toggle_recording();
+                                refresh_tray_menu(&detector_handle);
+                            }
+                        } else if cfg.automation.auto_detect_fullscreen_games && fg.is_fullscreen_like {
+                            let name = fg.exe_name.trim_end_matches(".exe").to_string();
+                            *state.active_game_name.lock() = name;
+                            *state.active_exe_name.lock() = Some(fg.exe_name.clone());
+                            state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
+                            if cfg.replay.enabled && state.active_replay.lock().is_none() {
+                                state.toggle_replay();
+                                refresh_tray_menu(&detector_handle);
+                            }
+                        } else {
+                            // If a previous auto-started game recording is active and user left the game, stop it cleanly.
+                            if auto_recorded_rule_id.is_some() && state.active_recording.lock().is_some() {
+                                auto_recorded_rule_id = None;
+                                state.toggle_recording();
+                                refresh_tray_menu(&detector_handle);
+                            }
+                            if cfg.automation.privacy_pause_on_desktop {
+                                state.privacy_paused.store(true, std::sync::atomic::Ordering::Relaxed);
+                            } else {
+                                state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
                     }
                 })
                 .ok();

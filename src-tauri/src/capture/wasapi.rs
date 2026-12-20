@@ -351,6 +351,8 @@ fn run_wasapi_loop(
             .map_err(|e| format!("启动 WASAPI 捕获失败: {e}"))?;
 
         let mut total_pcm_bytes = 0u64;
+        let mut written_frames = 0u64;
+        let capture_start = std::time::Instant::now();
         let mut last_header_flush = std::time::Instant::now();
         let mut pcm_scratch: Vec<u8> = Vec::with_capacity(16384);
 
@@ -359,6 +361,21 @@ fn run_wasapi_loop(
         while !stop_flag.load(Ordering::Relaxed) {
             let mut packet_frames = capture.GetNextPacketSize().unwrap_or(0);
             if packet_frames == 0 {
+                // Windows WASAPI loopback emits 0 packets when no audio is playing.
+                // Pad silence to keep the WAV timeline 1:1 with wall-clock / video PTS!
+                let expected_frames =
+                    (capture_start.elapsed().as_secs_f64() * (sample_rate as f64)) as u64;
+                if expected_frames > written_frames + (sample_rate as u64 / 50) {
+                    let gap_frames = (expected_frames - written_frames) as usize;
+                    let silence_bytes = gap_frames * (out_channels as usize) * 2;
+                    pcm_scratch.clear();
+                    pcm_scratch.resize(silence_bytes, 0u8);
+                    if file.write_all(&pcm_scratch).is_ok() {
+                        total_pcm_bytes += silence_bytes as u64;
+                        written_frames += gap_frames as u64;
+                    }
+                    level_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
+                }
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
             }
@@ -438,6 +455,7 @@ fn run_wasapi_loop(
                 let _ = capture.ReleaseBuffer(num_frames);
                 if file.write_all(&pcm_scratch).is_ok() {
                     total_pcm_bytes += pcm_scratch.len() as u64;
+                    written_frames += frames as u64;
                 }
 
                 packet_frames = capture.GetNextPacketSize().unwrap_or(0);

@@ -15,7 +15,7 @@ use crate::library::{
 use crate::refresh_tray_menu;
 use crate::window_manager::destroy_main_window;
 use std::path::PathBuf;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
 #[tauri::command]
@@ -93,36 +93,56 @@ pub fn resolve_app_shortcut(path: String) -> Result<ResolvedAppFile, String> {
 }
 
 #[tauri::command]
-pub fn toggle_replay(app: AppHandle, state: State<'_, AppState>) -> RuntimeSnapshot {
-    state.toggle_replay();
-    refresh_tray_menu(&app);
-    state.snapshot()
+pub async fn toggle_replay(app: AppHandle) -> Result<RuntimeSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.toggle_replay();
+        refresh_tray_menu(&app);
+        state.snapshot()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn toggle_recording(app: AppHandle, state: State<'_, AppState>) -> RuntimeSnapshot {
-    state.toggle_recording();
-    refresh_tray_menu(&app);
-    state.snapshot()
+pub async fn toggle_recording(app: AppHandle) -> Result<RuntimeSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.toggle_recording();
+        refresh_tray_menu(&app);
+        state.snapshot()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn save_replay(state: State<'_, AppState>) -> Result<ClipMetadata, String> {
-    let sound_on = state.config.lock().feedback.sound_enabled;
-    let meta = state.save_replay()?;
-    play_feedback_chime(sound_on);
-    Ok(meta)
+pub async fn save_replay(app: AppHandle) -> Result<ClipMetadata, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let sound_on = state.config.lock().feedback.sound_enabled;
+        let meta = state.save_replay()?;
+        play_feedback_chime(sound_on);
+        Ok(meta)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn save_replay_duration(
-    state: State<'_, AppState>,
+pub async fn save_replay_duration(
+    app: AppHandle,
     last_seconds: Option<u32>,
 ) -> Result<ClipMetadata, String> {
-    let sound_on = state.config.lock().feedback.sound_enabled;
-    let meta = state.save_replay_duration(last_seconds)?;
-    play_feedback_chime(sound_on);
-    Ok(meta)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let sound_on = state.config.lock().feedback.sound_enabled;
+        let meta = state.save_replay_duration(last_seconds)?;
+        play_feedback_chime(sound_on);
+        Ok(meta)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -252,16 +272,22 @@ pub fn delete_clip(state: State<'_, AppState>, clip_id: String) -> Result<(), St
 }
 
 #[tauri::command]
-pub fn trim_clip(
-    state: State<'_, AppState>,
+pub async fn trim_clip(
+    app: AppHandle,
     clip_id: String,
     start_ms: u64,
     end_ms: u64,
 ) -> Result<ClipMetadata, String> {
-    let out_dir = state.config.lock().storage.output_dir.clone();
-    let meta = crate::capture::recorder::trim_clip_bundle(&out_dir, &clip_id, start_ms, end_ms)?;
-    *state.status_message.lock() = format!("已无损裁剪导出：{}", meta.video_path);
-    Ok(meta)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let out_dir = state.config.lock().storage.output_dir.clone();
+        let meta =
+            crate::capture::recorder::trim_clip_bundle(&out_dir, &clip_id, start_ms, end_ms)?;
+        *state.status_message.lock() = format!("已无损裁剪导出：{}", meta.video_path);
+        Ok(meta)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

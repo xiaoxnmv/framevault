@@ -565,7 +565,7 @@ fn mux_video_and_embedded_audio(
                 .arg(mic)
                 .args([
                     "-filter_complex",
-                    "[1:a][2:a]amix=inputs=2:duration=first:dropout_transition=0[aout]",
+                    "[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]",
                     "-map",
                     "0:v:0",
                     "-map",
@@ -876,9 +876,14 @@ impl ActiveReplayBuffer {
 
         let fallback_ms = (segs.len() as u64) * (self.segment_secs as u64) * 1000;
         let duration_ms = probe_duration_ms(&raw_video, fallback_ms);
-        let tail_secs = (duration_ms as f64 / 1000.0).max(1.0);
+        let first_seg_idx = segs
+            .first()
+            .and_then(|p| p.file_stem()?.to_str()?.strip_prefix("seg_")?.parse::<u64>().ok())
+            .unwrap_or(0);
+        let audio_start_secs = (first_seg_idx * (self.segment_secs as u64)) as f64;
+        let audio_dur_secs = (duration_ms as f64 / 1000.0).max(1.0);
 
-        // Slice matching trailing audio windows from live replay WAV files if present.
+        // Slice the exact time window [audio_start_secs, +audio_dur_secs] matching the kept video segments.
         let slice_audio = |src: Option<&PathBuf>, out_name: &str| -> Option<PathBuf> {
             let src_path = src?;
             if !src_path.is_file() || fs::metadata(src_path).map(|m| m.len()).unwrap_or(0) <= 44 {
@@ -891,8 +896,10 @@ impl ActiveReplayBuffer {
                 "-hide_banner",
                 "-loglevel",
                 "error",
-                "-sseof",
-                &format!("-{tail_secs:.2}"),
+                "-ss",
+                &format!("{audio_start_secs:.3}"),
+                "-t",
+                &format!("{audio_dur_secs:.3}"),
                 "-i",
             ])
             .arg(src_path)
