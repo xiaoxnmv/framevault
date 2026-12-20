@@ -82,6 +82,18 @@ export function App() {
       />
 
       <main className="flex-1 overflow-y-auto bg-desk-bg">
+        <div
+          key={
+            previewClip
+              ? `preview-${previewClip.id}`
+              : nav.kind === "library"
+                ? `lib-${nav.gameFilter ?? "all"}`
+                : nav.kind === "settings"
+                  ? `settings-${nav.tab ?? "video"}`
+                  : "dashboard"
+          }
+          className="desk-view-enter min-h-full"
+        >
         {previewClip ? (
           <PreviewPage
             clip={previewClip}
@@ -123,6 +135,7 @@ export function App() {
             onSave={handleSaveConfig}
           />
         )}
+        </div>
       </main>
     </div>
     </I18nProvider>

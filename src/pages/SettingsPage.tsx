@@ -367,7 +367,7 @@ export function SettingsPage({
       </div>
 
       {/* Main scrollable content */}
-      <div className="p-6 max-w-5xl w-full space-y-5">
+      <div key={tab} className="desk-view-enter p-6 max-w-5xl w-full space-y-5">
         {/* VIDEO & DISPLAY */}
         {tab === "video" && (
           <div className="space-y-5">
