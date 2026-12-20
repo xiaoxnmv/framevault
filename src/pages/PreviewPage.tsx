@@ -4,6 +4,7 @@ import {
   FolderOpen,
   Mic,
   MicOff,
+  Scissors,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, formatBytes, formatDuration } from "../api/client";
@@ -14,16 +15,29 @@ interface PreviewPageProps {
   clip: ClipMetadata;
   onBack: () => void;
   onReveal: (path: string) => void;
+  onTrimmed: (newClip: ClipMetadata) => void;
 }
 
-export function PreviewPage({ clip, onBack, onReveal }: PreviewPageProps) {
-  const { t } = useI18n();
+export function PreviewPage({
+  clip,
+  onBack,
+  onReveal,
+  onTrimmed,
+}: PreviewPageProps) {
+  const { t, locale } = useI18n();
+  const isEn = locale === "en-US";
   const videoRef = useRef<HTMLVideoElement>(null);
   const micAudioRef = useRef<HTMLAudioElement>(null);
   const gameAudioRef = useRef<HTMLAudioElement>(null);
 
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [micEnabled, setMicEnabled] = useState(true);
+  const [trimStartSec, setTrimStartSec] = useState(0);
+  const [trimEndSec, setTrimEndSec] = useState(
+    Math.max(1, Math.round(clip.duration_ms / 1000))
+  );
+  const [trimming, setTrimming] = useState(false);
+  const [trimNotice, setTrimNotice] = useState<string | null>(null);
 
   const separateMic = clip.separate_audio_tracks.find((t) => t.source === "mic");
   const separateGame = clip.separate_audio_tracks.find(
@@ -80,6 +94,26 @@ export function PreviewPage({ clip, onBack, onReveal }: PreviewPageProps) {
     if (videoRef.current) {
       videoRef.current.currentTime = ms / 1000;
       videoRef.current.play().catch(() => {});
+    }
+  };
+
+  const handleTrim = async () => {
+    setTrimming(true);
+    setTrimNotice(null);
+    try {
+      const created = await api.trimClip(
+        clip.id,
+        Math.round(trimStartSec * 1000),
+        Math.round(trimEndSec * 1000)
+      );
+      setTrimNotice(
+        isEn ? "Trimmed clip exported!" : "已无损裁剪导出新片段！"
+      );
+      onTrimmed(created);
+    } catch (err) {
+      setTrimNotice(String(err));
+    } finally {
+      setTrimming(false);
     }
   };
 
@@ -163,6 +197,79 @@ export function PreviewPage({ clip, onBack, onReveal }: PreviewPageProps) {
           />
         )}
       </div>
+
+      {/* Lossless trim bar */}
+      <div className="bg-desk-panel border border-desk-border px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs text-desk-text font-medium">
+          <Scissors className="w-3.5 h-3.5 text-desk-accent" />
+          <span>{isEn ? "Lossless Trim Export" : "无损裁剪导出"}</span>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <label className="flex items-center gap-1.5 text-xs text-desk-muted">
+            <span>{isEn ? "Start" : "起点"}</span>
+            <input
+              type="number"
+              min={0}
+              step={0.5}
+              value={trimStartSec}
+              onChange={(e) => setTrimStartSec(Number(e.target.value))}
+              className="w-20 bg-desk-bg border border-desk-border px-2 py-1 text-xs font-mono text-desk-text text-right outline-none"
+            />
+            <button
+              onClick={() =>
+                setTrimStartSec(
+                  Number((videoRef.current?.currentTime ?? 0).toFixed(1))
+                )
+              }
+              className="px-2 py-1 text-[11px] bg-desk-bg hover:bg-desk-raised border border-desk-border text-desk-muted"
+            >
+              {isEn ? "Now" : "当前"}
+            </button>
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-desk-muted">
+            <span>{isEn ? "End" : "终点"}</span>
+            <input
+              type="number"
+              min={0}
+              step={0.5}
+              value={trimEndSec}
+              onChange={(e) => setTrimEndSec(Number(e.target.value))}
+              className="w-20 bg-desk-bg border border-desk-border px-2 py-1 text-xs font-mono text-desk-text text-right outline-none"
+            />
+            <button
+              onClick={() =>
+                setTrimEndSec(
+                  Number((videoRef.current?.currentTime ?? 0).toFixed(1))
+                )
+              }
+              className="px-2 py-1 text-[11px] bg-desk-bg hover:bg-desk-raised border border-desk-border text-desk-muted"
+            >
+              {isEn ? "Now" : "当前"}
+            </button>
+          </label>
+          <button
+            onClick={handleTrim}
+            disabled={trimming}
+            className="flex items-center gap-1.5 px-3 py-1 text-xs bg-desk-accent hover:bg-desk-accentHover disabled:opacity-50 text-white font-medium border border-desk-accent"
+          >
+            <Scissors className="w-3 h-3" />
+            <span>
+              {trimming
+                ? isEn
+                  ? "Trimming..."
+                  : "裁剪中..."
+                : isEn
+                  ? "Export Trim"
+                  : "导出片段"}
+            </span>
+          </button>
+        </div>
+      </div>
+      {trimNotice && (
+        <div className="px-3.5 py-2 text-xs border border-desk-accent bg-desk-panel text-desk-text">
+          {trimNotice}
+        </div>
+      )}
 
       {/* Track list + bookmarks */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

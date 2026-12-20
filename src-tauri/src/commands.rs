@@ -143,6 +143,19 @@ pub fn delete_clip(state: State<'_, AppState>, clip_id: String) -> Result<(), St
 }
 
 #[tauri::command]
+pub fn trim_clip(
+    state: State<'_, AppState>,
+    clip_id: String,
+    start_ms: u64,
+    end_ms: u64,
+) -> Result<ClipMetadata, String> {
+    let out_dir = state.config.lock().storage.output_dir.clone();
+    let meta = crate::capture::recorder::trim_clip_bundle(&out_dir, &clip_id, start_ms, end_ms)?;
+    *state.status_message.lock() = format!("已无损裁剪导出：{}", meta.video_path);
+    Ok(meta)
+}
+
+#[tauri::command]
 pub fn reveal_path(path: String) -> Result<(), String> {
     open_in_explorer(&path)
 }

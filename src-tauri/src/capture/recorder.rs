@@ -919,6 +919,136 @@ fn list_ts_segments(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Losslessly trim a clip bundle (`-c copy`) along with every separated sidecar audio file
+/// and shift bookmarks inside `[start_ms, end_ms]`.
+pub fn trim_clip_bundle(
+    output_dir: &str,
+    clip_id: &str,
+    start_ms: u64,
+    end_ms: u64,
+) -> Result<ClipMetadata, String> {
+    if end_ms <= start_ms + 500 {
+        return Err("结束时间必须比开始时间晚至少 0.5 秒".to_string());
+    }
+    let clips = crate::library::scan_clips(output_dir);
+    let Some(src) = clips.into_iter().find(|c| c.id == clip_id) else {
+        return Err("未找到要裁剪的录像".to_string());
+    };
+
+    let start_s = start_ms as f64 / 1000.0;
+    let end_s = end_ms as f64 / 1000.0;
+    let clip_dir = allocate_clip_directory(output_dir, &src.game_name)?;
+    let ext = container_ext(src.container);
+    let out_video = clip_dir.join(format!("clip.{ext}"));
+
+    let mut cmd = ffmpeg_cmd();
+    cmd.args([
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        &format!("{start_s:.3}"),
+        "-to",
+        &format!("{end_s:.3}"),
+        "-i",
+    ])
+    .arg(&src.video_path)
+    .args(["-c", "copy", "-movflags", "+faststart"])
+    .arg(&out_video);
+    let status = cmd.status().map_err(|e| format!("裁剪视频失败: {e}"))?;
+    if !status.success() {
+        return Err("FFmpeg 无损裁剪失败".to_string());
+    }
+
+    let mut trimmed_tracks = Vec::new();
+    for track in &src.separate_audio_tracks {
+        let src_audio = Path::new(&track.path);
+        if !src_audio.is_file() {
+            continue;
+        }
+        let out_audio = clip_dir.join(format!("clip_{}.{}", track.source, track.format));
+        let mut ac = ffmpeg_cmd();
+        ac.args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{start_s:.3}"),
+            "-to",
+            &format!("{end_s:.3}"),
+            "-i",
+        ])
+        .arg(src_audio)
+        .args(["-c", "copy"])
+        .arg(&out_audio);
+        if ac.status().map(|s| s.success()).unwrap_or(false) && out_audio.is_file() {
+            trimmed_tracks.push(AudioTrackFile {
+                source: track.source.clone(),
+                path: out_audio.to_string_lossy().to_string(),
+                format: track.format.clone(),
+                embedded_in_video: track.embedded_in_video,
+            });
+        }
+    }
+
+    let src_bms = crate::library::load_clip_bookmarks(&src);
+    let shifted_bms: Vec<Bookmark> = src_bms
+        .into_iter()
+        .filter(|b| b.timestamp_ms >= start_ms && b.timestamp_ms <= end_ms)
+        .map(|b| Bookmark {
+            id: Uuid::new_v4().to_string(),
+            label: b.label,
+            timestamp_ms: b.timestamp_ms.saturating_sub(start_ms),
+            created_at_iso: b.created_at_iso,
+        })
+        .collect();
+    let bookmarks_path = if !shifted_bms.is_empty() {
+        let bp = clip_dir.join("clip_bookmarks.json");
+        let _ = write_clip_bookmarks(&bp, &shifted_bms);
+        Some(bp.to_string_lossy().to_string())
+    } else {
+        None
+    };
+
+    let thumb_path_buf = clip_dir.join("clip_thumb.jpg");
+    let thumb_path = if extract_thumbnail(&out_video, &thumb_path_buf) {
+        Some(thumb_path_buf.to_string_lossy().to_string())
+    } else {
+        None
+    };
+
+    let duration_ms = probe_duration_ms(&out_video, end_ms.saturating_sub(start_ms));
+    let size_bytes = fs::metadata(&out_video).map(|m| m.len()).unwrap_or(0);
+
+    let meta = ClipMetadata {
+        id: Uuid::new_v4().to_string(),
+        game_name: src.game_name,
+        exe_name: src.exe_name,
+        created_at_iso: Local::now().to_rfc3339(),
+        duration_ms,
+        container: src.container,
+        codec: src.codec,
+        width: src.width,
+        height: src.height,
+        fps: src.fps,
+        video_path: out_video.to_string_lossy().to_string(),
+        thumb_path,
+        bookmarks_path,
+        bookmark_count: shifted_bms.len(),
+        has_embedded_audio: src.has_embedded_audio,
+        has_mic_track: src.has_mic_track,
+        mic_embedded: src.mic_embedded,
+        separate_audio_tracks: trimmed_tracks,
+        profile_name: format!("{} (裁剪)", src.profile_name),
+        size_bytes,
+    };
+
+    write_clip_meta(&clip_dir.join("clip_meta.json"), &meta)?;
+    Ok(meta)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

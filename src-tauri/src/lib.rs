@@ -294,6 +294,7 @@ pub fn run() {
             commands::list_clips,
             commands::get_clip_bookmarks,
             commands::delete_clip,
+            commands::trim_clip,
             commands::reveal_path,
             commands::set_active_context,
             commands::minimize_to_tray_destroy_webview,

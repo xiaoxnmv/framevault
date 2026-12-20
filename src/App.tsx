@@ -99,6 +99,9 @@ export function App() {
             clip={previewClip}
             onBack={() => setPreviewClip(null)}
             onReveal={(path) => api.revealPath(path)}
+            onTrimmed={async () => {
+              setClips(await api.listClips());
+            }}
           />
         ) : nav.kind === "dashboard" ? (
           <DashboardPage

@@ -28,6 +28,8 @@ export const api = {
   listClips: () => invoke<ClipMetadata[]>("list_clips"),
   getClipBookmarks: (clipId: string) => invoke<Bookmark[]>("get_clip_bookmarks", { clipId }),
   deleteClip: (clipId: string) => invoke<void>("delete_clip", { clipId }),
+  trimClip: (clipId: string, startMs: number, endMs: number) =>
+    invoke<ClipMetadata>("trim_clip", { clipId, startMs, endMs }),
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
   setActiveContext: (gameName: string, exeName: string | null) =>
     invoke<RuntimeSnapshot>("set_active_context", { gameName, exeName }),
