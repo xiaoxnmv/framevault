@@ -132,7 +132,10 @@ export function App() {
           <DashboardPage
             config={config}
             snapshot={snapshot}
-            onToggleReplay={async () => setSnapshot(await api.toggleReplay())}
+            onToggleReplay={async (enabled) => {
+              setSnapshot(await api.toggleReplay(enabled));
+              setClips(await api.listClips());
+            }}
             onSaveReplayDuration={async (secs) => {
               await api.saveReplayDuration(secs).catch(() => {});
               setSnapshot(await api.getSnapshot());

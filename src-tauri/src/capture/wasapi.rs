@@ -284,7 +284,7 @@ fn run_wasapi_loop(
             .GetMixFormat()
             .map_err(|e| format!("获取音频混音格式失败: {e}"))?;
         let mix_fmt: WAVEFORMATEX = *mix_fmt_ptr;
-        let sample_rate = mix_fmt.nSamplesPerSec.max(44_100);
+        let sample_rate = mix_fmt.nSamplesPerSec.max(1);
         let src_channels = mix_fmt.nChannels.max(1) as usize;
         let out_channels = mix_fmt.nChannels.clamp(1, 2);
         let src_bits = mix_fmt.wBitsPerSample;
@@ -359,6 +359,16 @@ fn run_wasapi_loop(
         let gain_mult = (gain_pct.clamp(0, 200) as f32) / 100.0;
 
         while !stop_flag.load(Ordering::Relaxed) {
+            // Periodically patch header + flush so Save Replay can read live audio safely.
+            if last_header_flush.elapsed() >= Duration::from_millis(500) {
+                let end_pos = file.seek(SeekFrom::End(0)).unwrap_or(44 + total_pcm_bytes);
+                let live_len = total_pcm_bytes.min(u32::MAX as u64) as u32;
+                write_wav_header(&mut file, live_len);
+                let _ = file.seek(SeekFrom::Start(end_pos));
+                let _ = file.flush();
+                last_header_flush = std::time::Instant::now();
+            }
+
             let mut packet_frames = capture.GetNextPacketSize().unwrap_or(0);
             if packet_frames == 0 {
                 // Windows WASAPI loopback emits 0 packets when no audio is playing.
@@ -461,15 +471,7 @@ fn run_wasapi_loop(
                 packet_frames = capture.GetNextPacketSize().unwrap_or(0);
             }
 
-            // Periodically patch header + flush so Save Replay can read live audio safely.
-            if last_header_flush.elapsed() >= Duration::from_millis(500) {
-                let end_pos = file.seek(SeekFrom::End(0)).unwrap_or(44 + total_pcm_bytes);
-                let live_len = total_pcm_bytes.min(u32::MAX as u64) as u32;
-                write_wav_header(&mut file, live_len);
-                let _ = file.seek(SeekFrom::Start(end_pos));
-                let _ = file.flush();
-                last_header_flush = std::time::Instant::now();
-            }
+
         }
 
         let _ = client.Stop();

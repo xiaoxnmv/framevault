@@ -21,7 +21,7 @@ import type {
 interface DashboardPageProps {
   config: AppConfig;
   snapshot: RuntimeSnapshot;
-  onToggleReplay: () => void;
+  onToggleReplay: (enabled: boolean) => void;
   onSaveReplayDuration: (lastSeconds: number | null) => void;
   onToggleRecord: () => void;
   onToggleMicMute: () => void;
@@ -498,8 +498,8 @@ export function DashboardPage({
               <p className="text-xs text-desk-muted leading-relaxed">
                 {replayOn
                   ? isEn
-                    ? "Pausing Instant Replay will stop background buffering and clear the current rolling cache."
-                    : "暂停即时回放将停止后台缓存，并清空当前滚动分片。确定要暂停吗？"
+                    ? "Pause and save the entire buffer to your library? The cache is kept if saving fails."
+                    : "暂停后会自动把全部缓存保存到录像库。保存失败时保留缓存，再次开启时重试。"
                   : isEn
                     ? "Start Instant Replay now? It will stay running in the background so you can save clips anytime."
                     : "确定要开启即时回放吗？开启后将在后台常开运行，随时可按快捷键直接保存。"}
@@ -515,7 +515,7 @@ export function DashboardPage({
               <button
                 onClick={() => {
                   setConfirmReplayOpen(false);
-                  onToggleReplay();
+                  onToggleReplay(!replayOn);
                 }}
                 className={`px-3 py-1.5 text-xs font-medium border text-white ${
                   replayOn
@@ -525,8 +525,8 @@ export function DashboardPage({
               >
                 {replayOn
                   ? isEn
-                    ? "Confirm Pause"
-                    : "确认暂停"
+                    ? "Save and pause"
+                    : "保存并暂停"
                   : isEn
                     ? "Confirm Start"
                     : "确认开启"}

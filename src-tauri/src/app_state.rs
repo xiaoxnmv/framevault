@@ -1,7 +1,7 @@
 use crate::capture::encoder::{probe_encoder_capabilities, EncoderCapabilities};
 use crate::capture::monitor::{enumerate_monitors, MonitorInfo};
 use crate::capture::muxer::ClipMetadata;
-use crate::capture::recorder::{ActiveRecording, ActiveReplayBuffer};
+use crate::capture::recorder::{ActiveRecording, ActiveReplayBuffer, ReplaySaveContext};
 use crate::capture::ring_buffer::{Bookmark, HybridRingBuffer, RingBufferStats};
 use crate::config::{enumerate_drives, load_config, AppConfig, EffectiveSessionConfig};
 use parking_lot::Mutex;
@@ -57,6 +57,9 @@ pub struct AppState {
     pub status_message: Mutex<String>,
     pub ring_buffer: Mutex<HybridRingBuffer>,
     pub active_recording: Mutex<Option<ActiveRecording>>,
+    replay_operation: Mutex<()>,
+    pending_replay: Mutex<Option<ReplaySaveContext>>,
+    manual_pause: AtomicBool,
     pub active_replay: Mutex<Option<ActiveReplayBuffer>>,
     pub encoder_caps: EncoderCapabilities,
     pub monitors: Vec<MonitorInfo>,
@@ -90,6 +93,9 @@ impl AppState {
             status_message: Mutex::new("就绪（后台销毁 WebView2 可保持极低内存占用）".to_string()),
             ring_buffer: Mutex::new(rb),
             active_recording: Mutex::new(None),
+            replay_operation: Mutex::new(()),
+            pending_replay: Mutex::new(None),
+            manual_pause: AtomicBool::new(false),
             active_replay: Mutex::new(None),
             encoder_caps,
             monitors,
@@ -205,31 +211,62 @@ impl AppState {
         }
     }
 
-    pub fn toggle_replay(&self) -> SessionMode {
-        let existing = self.active_replay.lock().take();
-        if let Some(replay) = existing {
-            replay.stop();
-            *self.status_message.lock() = "即时回放已停止并清理临时分片".to_string();
-        } else {
-            let cfg = self.config.lock().clone();
-            // If no game is currently active (e.g. user clicked Start Replay in FrameVault while
-            // the game is running in the background), resolve a running game rule automatically.
-            if self.active_window_hwnd.lock().is_none() && cfg.automation.rules_enabled {
-                let running = crate::game_detector::enumerate_running_windows();
-                if let Some((win, rule)) = running.into_iter().find_map(|w| {
-                    cfg.automation
-                        .game_rules
-                        .iter()
-                        .find(|r| r.enabled && r.exe_name.eq_ignore_ascii_case(&w.exe_name))
-                        .map(|r| (w, r.clone()))
-                }) {
-                    *self.active_game_name.lock() = rule.display_name.clone();
-                    *self.active_exe_name.lock() = Some(rule.exe_name.clone());
-                    *self.active_window_title.lock() = Some(win.title.clone());
-                    *self.active_window_hwnd.lock() = Some(win.hwnd);
-                    *self.active_monitor_override.lock() = win.monitor_device_name.clone();
+    // Keep the finalized files until export and metadata writing have both succeeded.
+    fn archive_replay(&self) -> bool {
+        let current = self.active_replay.lock().take();
+        let mut pending = self.pending_replay.lock();
+        if let Some(replay) = current {
+            *self.status_message.lock() = "正在保存全部即时回放，请稍候…".into();
+            *pending = Some(replay.finish());
+            self.recompute_mode();
+        }
+        let Some(ctx) = pending.as_ref() else { return true };
+        let cfg = self.config.lock().storage.clone();
+        match ctx.save_replay(&cfg.output_dir, &cfg.naming_template, None) {
+            Ok(meta) => {
+                *self.status_message.lock() = format!("已自动保存即时回放：{}", meta.video_path);
+                *self.last_saved_clip.lock() = Some(meta);
+                if let Err(err) = std::fs::remove_dir_all(&ctx.session_dir) {
+                    tracing::warn!("清理已归档的回放缓存失败：{err}");
                 }
+                *pending = None;
+                true
             }
+            Err(err) => {
+                *self.status_message.lock() = format!(
+                    "自动保存失败：{err}。缓存保留在 {}，再次开启时将重试。", ctx.session_dir.display());
+                false
+            }
+        }
+    }
+
+    pub fn set_replay(&self, enabled: bool) -> bool {
+        let _guard = self.replay_operation.lock();
+        self.manual_pause.store(!enabled, Ordering::Relaxed);
+        if !enabled {
+            return self.archive_replay();
+        }
+        self.ensure_replay(false)
+    }
+
+    pub fn auto_replay(&self, restart: bool) {
+        let _guard = self.replay_operation.lock();
+        if !self.manual_pause.load(Ordering::Relaxed) {
+            self.ensure_replay(restart);
+        }
+    }
+
+    fn ensure_replay(&self, restart: bool) -> bool {
+        if !restart && self.active_replay.lock().is_some() {
+            return true;
+        }
+        if !self.archive_replay() {
+            self.manual_pause.store(true, Ordering::Relaxed);
+            return false;
+        }
+        {
+            let cfg = self.config.lock().clone();
+            self.resolve_running_game(&cfg);
             let game_name = self.active_game_name.lock().clone();
             let exe_name = self.active_exe_name.lock().clone();
             let effective = cfg.resolve_effective_config(exe_name.as_deref(), None);
@@ -265,7 +302,8 @@ impl AppState {
                 }
             }
         }
-        self.recompute_mode()
+        self.recompute_mode();
+        self.active_replay.lock().is_some()
     }
 
     pub fn save_replay(&self) -> Result<ClipMetadata, String> {
@@ -274,6 +312,7 @@ impl AppState {
     }
 
     pub fn save_replay_duration(&self, last_seconds: Option<u32>) -> Result<ClipMetadata, String> {
+        let _guard = self.replay_operation.lock();
         let (out_dir, template) = {
             let cfg = self.config.lock();
             (cfg.storage.output_dir.clone(), cfg.storage.naming_template.clone())
@@ -290,6 +329,27 @@ impl AppState {
         *self.last_saved_clip.lock() = Some(meta.clone());
         *self.status_message.lock() = format!("已保存即时回放：{}", meta.video_path);
         Ok(meta)
+    }
+
+    fn resolve_running_game(&self, cfg: &crate::config::AppConfig) {
+        // If no game is currently active (e.g. user clicked Start Replay in FrameVault while
+        // the game is running in the background), resolve a running game rule automatically.
+        if self.active_window_hwnd.lock().is_none() && cfg.automation.rules_enabled {
+            let running = crate::game_detector::enumerate_running_windows();
+            if let Some((win, rule)) = running.into_iter().find_map(|w| {
+                cfg.automation
+                    .game_rules
+                    .iter()
+                    .find(|r| r.enabled && r.exe_name.eq_ignore_ascii_case(&w.exe_name))
+                    .map(|r| (w, r.clone()))
+            }) {
+                *self.active_game_name.lock() = rule.display_name.clone();
+                *self.active_exe_name.lock() = Some(rule.exe_name.clone());
+                *self.active_window_title.lock() = Some(win.title.clone());
+                *self.active_window_hwnd.lock() = Some(win.hwnd);
+                *self.active_monitor_override.lock() = win.monitor_device_name.clone();
+            }
+        }
     }
 
     pub fn toggle_recording(&self) -> SessionMode {
@@ -313,6 +373,7 @@ impl AppState {
             }
         } else {
             let cfg = self.config.lock().clone();
+            self.resolve_running_game(&cfg);
             let game_name = self.active_game_name.lock().clone();
             let exe_name = self.active_exe_name.lock().clone();
             let effective = cfg.resolve_effective_config(exe_name.as_deref(), None);

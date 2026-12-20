@@ -93,10 +93,10 @@ pub fn resolve_app_shortcut(path: String) -> Result<ResolvedAppFile, String> {
 }
 
 #[tauri::command]
-pub async fn toggle_replay(app: AppHandle) -> Result<RuntimeSnapshot, String> {
+pub async fn toggle_replay(app: AppHandle, enabled: bool) -> Result<RuntimeSnapshot, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        state.toggle_replay();
+        state.set_replay(enabled);
         refresh_tray_menu(&app);
         state.snapshot()
     })

@@ -166,6 +166,7 @@ mod imp {
             let _d3d_device = self.d3d_device;
             let _item = self.item;
 
+            let (ready, first_frame) = std::sync::mpsc::channel();
             let join = thread::Builder::new()
                 .name("wgc-pump".into())
                 .spawn(move || {
@@ -177,7 +178,7 @@ mod imp {
                     let row_bytes = (src_w * 4) as usize;
                     let mut frame_buf = vec![0u8; row_bytes * (src_h as usize)];
                     let mut has_frame = false;
-                    let mut next_tick = Instant::now();
+
 
                     // Wait briefly (up to 1.5s) for the very first frame from DWM.
                     let wait_start = Instant::now();
@@ -194,9 +195,16 @@ mod imp {
                         thread::sleep(Duration::from_millis(5));
                     }
 
+                    if !has_frame || ready.send(()).is_err() {
+                        let _ = session.Close();
+                        let _ = pool.Close();
+                        return;
+                    }
+                    let mut next_tick = Instant::now();
                     while !stop_flag.load(Ordering::Relaxed) {
                         // Drain queued frames to always encode the newest frame.
-                        while let Ok(frame) = pool.TryGetNextFrame() {
+                        for _ in 0..2 {
+                            let Ok(frame) = pool.TryGetNextFrame() else { break };
                             if copy_frame_to_buf(&d3d_ctx, &staging, &frame, src_w, src_h, &mut frame_buf).is_ok() {
                                 has_frame = true;
                             }
@@ -221,6 +229,10 @@ mod imp {
                 })
                 .map_err(|e| format!("启动 WGC 线程失败: {e}"))?;
 
+            if first_frame.recv_timeout(Duration::from_secs(3)).is_err() {
+                stop.store(true, Ordering::Relaxed);
+                return Err("窗口没有返回画面，请恢复游戏窗口后重试".into());
+            }
             Ok(WgcCaptureHandle {
                 stop,
                 join: Some(join),

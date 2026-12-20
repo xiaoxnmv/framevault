@@ -125,7 +125,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     if is_running {
                         (
                             "Confirm Pause Instant Replay",
-                            "Are you sure you want to pause Instant Replay? The rolling replay buffer will be cleared.",
+                            "Pause and save the entire replay buffer to your library?",
                         )
                     } else {
                         (
@@ -136,7 +136,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 } else if is_running {
                     (
                         "确认暂停即时回放",
-                        "确定要暂停即时回放吗？当前滚动缓存分片将被清空。",
+                        "暂停后自动将全部缓存保存到录像库。保存失败会保留缓存。",
                     )
                 } else {
                     (
@@ -152,8 +152,12 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     .buttons(MessageDialogButtons::OkCancel)
                     .show(move |confirmed| {
                         if confirmed {
-                            handle.state::<AppState>().toggle_replay();
-                            refresh_tray_menu(&handle);
+                            tauri::async_runtime::spawn_blocking(move || {
+                                if !handle.state::<AppState>().set_replay(!is_running) {
+                                    let _ = open_or_focus_main_window(&handle);
+                                }
+                                refresh_tray_menu(&handle);
+                            });
                         }
                     });
             }
@@ -232,7 +236,15 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 let _ = library::open_in_explorer(&out_dir);
             }
             "quit" => {
-                app.exit(0);
+                let handle = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if handle.state::<AppState>().set_replay(false) {
+                        handle.exit(0);
+                    } else {
+                        refresh_tray_menu(&handle);
+                        let _ = open_or_focus_main_window(&handle);
+                    }
+                });
             }
             _ => {}
         })
@@ -279,7 +291,7 @@ pub fn run() {
             // Instant Replay is ON by default on launch (常开).
             let auto_start_replay = app.state::<AppState>().config.lock().replay.enabled;
             if auto_start_replay && app.state::<AppState>().active_replay.lock().is_none() {
-                app.state::<AppState>().toggle_replay();
+                app.state::<AppState>().auto_replay(false);
             }
             setup_tray(app.handle())?;
             let hk = app.state::<AppState>().config.lock().hotkeys.clone();
@@ -340,13 +352,12 @@ pub fn run() {
 
                             if want_replay {
                                 if state.active_replay.lock().is_none() {
-                                    state.toggle_replay();
+                                    state.auto_replay(false);
                                     last_replay_key = Some(replay_key);
                                     refresh_tray_menu(&detector_handle);
                                 } else if switched_game || last_replay_key.as_deref() != Some(&replay_key) {
                                     // Restart Instant Replay cleanly onto the game's monitor & profile!
-                                    state.toggle_replay();
-                                    state.toggle_replay();
+                                    state.auto_replay(true);
                                     last_replay_key = Some(replay_key);
                                     refresh_tray_menu(&detector_handle);
                                 }
@@ -379,13 +390,12 @@ pub fn run() {
                             );
                             if cfg.replay.enabled {
                                 if state.active_replay.lock().is_none() {
-                                    state.toggle_replay();
+                                    state.auto_replay(false);
                                     last_replay_key = Some(replay_key);
                                     refresh_tray_menu(&detector_handle);
                                 } else if switched_game || last_replay_key.as_deref() != Some(&replay_key) {
                                     // Restart Instant Replay onto the fullscreen game's exact monitor!
-                                    state.toggle_replay();
-                                    state.toggle_replay();
+                                    state.auto_replay(true);
                                     last_replay_key = Some(replay_key);
                                     refresh_tray_menu(&detector_handle);
                                 }

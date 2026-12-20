@@ -20,7 +20,7 @@ export const api = {
   getRunningWindows: () => invoke<RunningWindowInfo[]>("get_running_windows"),
   resolveAppShortcut: (path: string) =>
     invoke<ResolvedAppFile>("resolve_app_shortcut", { path }),
-  toggleReplay: () => invoke<RuntimeSnapshot>("toggle_replay"),
+  toggleReplay: (enabled: boolean) => invoke<RuntimeSnapshot>("toggle_replay", { enabled }),
   saveReplay: () => invoke<ClipMetadata>("save_replay"),
   saveReplayDuration: (lastSeconds: number | null) =>
     invoke<ClipMetadata>("save_replay_duration", { lastSeconds }),

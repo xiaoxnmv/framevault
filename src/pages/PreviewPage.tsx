@@ -56,6 +56,8 @@ export function PreviewPage({
   );
 
   useEffect(() => {
+    setNotice(null);
+    setPlayheadSec(0);
     setTitleDraft(clip.title ?? "");
     setTagsDraft(clip.tags.join(", "));
     setTrimStartSec(0);
@@ -91,14 +93,16 @@ export function PreviewPage({
     const onTimeUpdate = () => setPlayheadSec(video.currentTime);
     const onRate = () => tracks.forEach((a) => (a.playbackRate = video.playbackRate));
 
-    video.addEventListener("play", onPlay);
+    video.addEventListener("playing", onPlay);
     video.addEventListener("pause", onPause);
+    video.addEventListener("waiting", onPause);
     video.addEventListener("seeked", onSeeked);
     video.addEventListener("timeupdate", onTimeUpdate);
     video.addEventListener("ratechange", onRate);
     return () => {
-      video.removeEventListener("play", onPlay);
+      video.removeEventListener("playing", onPlay);
       video.removeEventListener("pause", onPause);
+      video.removeEventListener("waiting", onPause);
       video.removeEventListener("seeked", onSeeked);
       video.removeEventListener("timeupdate", onTimeUpdate);
       video.removeEventListener("ratechange", onRate);
@@ -281,6 +285,10 @@ export function PreviewPage({
           ref={videoRef}
           src={api.toAssetUrl(clip.video_path)}
           controls
+          preload="metadata"
+          onError={() => setNotice(isEn
+            ? "Playback failed. Check the file location and video codec."
+            : "无法播放，请检查视频文件是否存在、格式是否受支持。")}
           className="w-full h-full object-contain"
         />
         {separateMic && (
