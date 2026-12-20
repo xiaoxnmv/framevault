@@ -19,8 +19,14 @@ use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 
 #[tauri::command]
-pub fn get_config(state: State<'_, AppState>) -> AppConfig {
-    state.config.lock().clone()
+pub fn get_config(app: AppHandle, state: State<'_, AppState>) -> AppConfig {
+    let mut cfg = state.config.lock().clone();
+    // Sync displayed autostart checkbox with real OS registry state.
+    if let Ok(enabled) = app.autolaunch().is_enabled() {
+        cfg.automation.autostart = enabled;
+        state.config.lock().automation.autostart = enabled;
+    }
+    cfg
 }
 
 #[tauri::command]
@@ -30,6 +36,15 @@ pub fn update_config(
     mut config: AppConfig,
 ) -> Result<AppConfig, String> {
     config.sanitize();
+    let autolaunch = app.autolaunch();
+    let autostart_err = if config.automation.autostart {
+        autolaunch.enable().err().map(|e| format!("开机自启开启失败：{e}"))
+    } else {
+        autolaunch.disable().err().map(|e| format!("开机自启关闭失败：{e}"))
+    };
+    if let Ok(actual) = autolaunch.is_enabled() {
+        config.automation.autostart = actual;
+    }
     save_config(&config)?;
     state.ring_buffer.lock().configure(
         PathBuf::from(&config.storage.cache_dir),
@@ -39,14 +54,10 @@ pub fn update_config(
     );
     *state.config.lock() = config.clone();
     register_hotkeys(&app, &config.hotkeys);
-    let autolaunch = app.autolaunch();
-    if config.automation.autostart {
-        let _ = autolaunch.enable();
-    } else {
-        let _ = autolaunch.disable();
-    }
     refresh_tray_menu(&app);
-    *state.status_message.lock() = if is_system_drive_path(&config.storage.output_dir)
+    *state.status_message.lock() = if let Some(err) = autostart_err {
+        err
+    } else if is_system_drive_path(&config.storage.output_dir)
         || is_system_drive_path(&config.storage.cache_dir)
     {
         "配置已保存（提示：当前输出或缓存路径位于 C 盘，建议改用非系统盘）".to_string()
@@ -271,5 +282,12 @@ pub fn set_active_context(
 
 #[tauri::command]
 pub fn minimize_to_tray_destroy_webview(app: AppHandle) {
-    destroy_main_window(&app);
+    // Defer destroy slightly so the IPC call returns cleanly before tearing down its own WebView2.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            destroy_main_window(&handle);
+        });
+    });
 }

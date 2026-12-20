@@ -326,7 +326,10 @@ pub fn run() {
                     .destroy_webview_on_close;
                 if destroy {
                     api.prevent_close();
-                    destroy_main_window(window.app_handle());
+                    let handle = window.app_handle().clone();
+                    let _ = window.app_handle().run_on_main_thread(move || {
+                        destroy_main_window(&handle);
+                    });
                 }
             }
         })
