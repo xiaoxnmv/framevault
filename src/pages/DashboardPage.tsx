@@ -11,7 +11,12 @@ import {
 import { useState } from "react";
 import { AUDIO_MODE_LABEL, RESOLUTION_LABEL, formatBytes, formatDuration } from "../api/client";
 import { useI18n } from "../i18n";
-import type { AppConfig, AudioPreset, RuntimeSnapshot } from "../types/ipc";
+import type {
+  AppConfig,
+  AudioPreset,
+  ResolutionPreset,
+  RuntimeSnapshot,
+} from "../types/ipc";
 
 interface DashboardPageProps {
   config: AppConfig;
@@ -23,6 +28,7 @@ interface DashboardPageProps {
   onScreenshot: () => void;
   onAddBookmark: () => void;
   onApplyPreset: (preset: AudioPreset) => void;
+  onUpdateConfig: (next: AppConfig) => void;
   onOpenOutputDir: () => void;
 }
 
@@ -36,6 +42,7 @@ export function DashboardPage({
   onScreenshot,
   onAddBookmark,
   onApplyPreset,
+  onUpdateConfig,
   onOpenOutputDir,
 }: DashboardPageProps) {
   const { t, locale } = useI18n();
@@ -212,6 +219,106 @@ export function DashboardPage({
             {config.hotkeys.add_bookmark}
           </span>
         </button>
+      </div>
+
+      {/* Quick parameters bar: Resolution / FPS / Bitrate / Replay duration + live MB/min estimate */}
+      <div className="bg-desk-panel border border-desk-border px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <label className="flex items-center gap-1.5 text-desk-muted">
+            <span>{isEn ? "Res" : "分辨率"}</span>
+            <select
+              value={config.video.resolution}
+              onChange={(e) =>
+                onUpdateConfig({
+                  ...config,
+                  video: {
+                    ...config.video,
+                    resolution: e.target.value as ResolutionPreset,
+                  },
+                })
+              }
+              className="bg-desk-bg border border-desk-border px-2 py-1 text-xs font-mono text-desk-text outline-none"
+            >
+              <option value="p720">720p</option>
+              <option value="p1080">1080p</option>
+              <option value="p1440">2K</option>
+              <option value="p2160">4K</option>
+            </select>
+          </label>
+
+          <label className="flex items-center gap-1.5 text-desk-muted">
+            <span>{isEn ? "FPS" : "帧率"}</span>
+            <select
+              value={config.video.fps}
+              onChange={(e) =>
+                onUpdateConfig({
+                  ...config,
+                  video: { ...config.video, fps: Number(e.target.value) },
+                })
+              }
+              className="bg-desk-bg border border-desk-border px-2 py-1 text-xs font-mono text-desk-text outline-none"
+            >
+              <option value={30}>30</option>
+              <option value={60}>60</option>
+              <option value={120}>120</option>
+            </select>
+          </label>
+
+          <label className="flex items-center gap-1.5 text-desk-muted">
+            <span>{isEn ? "Bitrate" : "码率"}</span>
+            <div className="flex items-center bg-desk-bg border border-desk-border">
+              <input
+                type="number"
+                min={2}
+                max={120}
+                step={1}
+                value={Math.round(config.video.bitrate_kbps / 1000)}
+                onChange={(e) => {
+                  const mbps = Number(e.target.value);
+                  if (!Number.isNaN(mbps) && mbps >= 2 && mbps <= 120) {
+                    onUpdateConfig({
+                      ...config,
+                      video: { ...config.video, bitrate_kbps: mbps * 1000 },
+                    });
+                  }
+                }}
+                className="w-12 bg-transparent px-1.5 py-1 text-xs font-mono text-desk-text text-right outline-none"
+              />
+              <span className="pr-1.5 text-[10px] font-mono text-desk-dim">Mbps</span>
+            </div>
+          </label>
+
+          <label className="flex items-center gap-1.5 text-desk-muted">
+            <span>{isEn ? "Replay" : "回放时长"}</span>
+            <select
+              value={config.replay.duration_seconds}
+              onChange={(e) =>
+                onUpdateConfig({
+                  ...config,
+                  replay: {
+                    ...config.replay,
+                    duration_seconds: Number(e.target.value),
+                  },
+                })
+              }
+              className="bg-desk-bg border border-desk-border px-2 py-1 text-xs font-mono text-desk-text outline-none"
+            >
+              <option value={60}>{isEn ? "1 min" : "1 分钟"}</option>
+              <option value={180}>{isEn ? "3 min" : "3 分钟"}</option>
+              <option value={300}>{isEn ? "5 min" : "5 分钟"}</option>
+              <option value={900}>{isEn ? "15 min" : "15 分钟"}</option>
+              <option value={1800}>{isEn ? "30 min" : "30 分钟"}</option>
+              <option value={3600}>{isEn ? "1 hr" : "1 小时"}</option>
+              <option value={7200}>{isEn ? "2 hr" : "2 小时"}</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="text-[11px] font-mono text-desk-accent shrink-0">
+          {isEn ? "Est. " : "约 "}
+          {((config.video.bitrate_kbps * 60) / (8 * 1024)).toFixed(0)} MB /{" "}
+          {isEn ? "min" : "分钟"}
+        </div>
       </div>
 
       {/* Live parameters summary */}

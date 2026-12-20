@@ -141,6 +141,75 @@ function HotkeyRecorder({
   );
 }
 
+type TimeUnit = "s" | "m" | "h";
+
+/** Replay duration control with switchable 秒 / 分钟 / 小时 units so users never do mental math. */
+function DurationUnitControl({
+  seconds,
+  isEn,
+  onChangeSeconds,
+}: {
+  seconds: number;
+  isEn: boolean;
+  onChangeSeconds: (nextSec: number) => void;
+}) {
+  const [unit, setUnit] = useState<TimeUnit>(() =>
+    seconds >= 3600 && seconds % 1800 === 0
+      ? "h"
+      : seconds >= 60 && seconds % 60 === 0
+        ? "m"
+        : "s"
+  );
+
+  const factor = unit === "h" ? 3600 : unit === "m" ? 60 : 1;
+  const minVal = unit === "h" ? 0.5 : unit === "m" ? 0.5 : 30;
+  const maxVal = unit === "h" ? 2 : unit === "m" ? 120 : 7200;
+  const step = unit === "h" ? 0.5 : unit === "m" ? 1 : 30;
+  const displayVal = Number((seconds / factor).toFixed(unit === "h" ? 1 : 0));
+
+  const setDisplayVal = (raw: number) => {
+    const clampedSec = Math.min(7200, Math.max(30, Math.round(raw * factor)));
+    onChangeSeconds(clampedSec);
+  };
+
+  return (
+    <div className="flex items-center gap-2.5 w-full max-w-md">
+      <input
+        type="range"
+        min={minVal}
+        max={maxVal}
+        step={step}
+        value={Math.min(maxVal, Math.max(minVal, displayVal))}
+        onChange={(e) => setDisplayVal(Number(e.target.value))}
+        className="flex-1 accent-desk-accent cursor-pointer"
+      />
+      <div className="flex items-center bg-desk-bg border border-desk-border focus-within:border-desk-accent">
+        <input
+          type="number"
+          min={minVal}
+          max={maxVal}
+          step={step}
+          value={displayVal}
+          onChange={(e) => {
+            const parsed = Number(e.target.value);
+            if (!Number.isNaN(parsed) && parsed > 0) setDisplayVal(parsed);
+          }}
+          className="w-16 bg-transparent px-2 py-1 text-xs font-mono text-desk-text text-right outline-none"
+        />
+        <select
+          value={unit}
+          onChange={(e) => setUnit(e.target.value as TimeUnit)}
+          className="bg-desk-panel border-l border-desk-border px-1.5 py-1 text-[11px] text-desk-muted outline-none"
+        >
+          <option value="s">{isEn ? "sec" : "秒"}</option>
+          <option value="m">{isEn ? "min" : "分钟"}</option>
+          <option value="h">{isEn ? "hr" : "小时"}</option>
+        </select>
+      </div>
+    </div>
+  );
+}
+
 /** Shared numeric + range slider control for precise fine-grained tuning. */
 function SliderNumberControl({
   value,
@@ -1144,17 +1213,14 @@ export function SettingsPage({
                 label={isEn ? "Instant Replay Duration" : "即时回放时长"}
                 hint={
                   isEn
-                    ? "30s – 7200s (up to 2 hours). Drag or type exact seconds"
-                    : "范围 30 ~ 7200 秒（最高 2 小时），支持拖动或直接输入精确秒数"
+                    ? "Switch between seconds, minutes, or hours (max 2 hours)"
+                    : "可自由切换单位：秒 / 分钟 / 小时（最高 2 小时）"
                 }
               >
-                <SliderNumberControl
-                  value={draft.replay.duration_seconds}
-                  min={30}
-                  max={7200}
-                  step={30}
-                  unit={isEn ? "s" : "秒"}
-                  onChange={(sec) =>
+                <DurationUnitControl
+                  seconds={draft.replay.duration_seconds}
+                  isEn={isEn}
+                  onChangeSeconds={(sec) =>
                     setDraft({
                       ...draft,
                       replay: { ...draft.replay, duration_seconds: sec },

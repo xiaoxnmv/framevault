@@ -152,6 +152,7 @@ export function App() {
               setSnapshot(await api.getSnapshot());
             }}
             onApplyPreset={handleApplyPreset}
+            onUpdateConfig={handleSaveConfig}
             onOpenOutputDir={() => api.revealPath(config.storage.output_dir)}
           />
         ) : nav.kind === "library" ? (
