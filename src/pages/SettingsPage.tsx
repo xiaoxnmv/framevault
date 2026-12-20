@@ -30,7 +30,7 @@ import type {
   VideoContainer,
 } from "../types/ipc";
 
-type SettingsTab = "video" | "audio" | "storage" | "rules";
+type SettingsTab = "video" | "audio" | "storage" | "rules" | "hotkeys";
 
 interface SettingsPageProps {
   config: AppConfig;
@@ -310,6 +310,7 @@ export function SettingsPage({
     { id: "audio", label: t("settings.tab.audio") },
     { id: "storage", label: t("settings.tab.storage") },
     { id: "rules", label: t("settings.tab.rules") },
+    { id: "hotkeys", label: t("settings.tab.hotkeys") },
   ];
 
   const q = ruleSearch.trim().toLowerCase();
@@ -1183,6 +1184,86 @@ export function SettingsPage({
                 ))}
               </div>
             </section>
+          </div>
+        )}
+
+        {/* GLOBAL HOTKEYS */}
+        {tab === "hotkeys" && (
+          <div className="space-y-4">
+            <section className="bg-desk-panel border border-desk-border">
+              {(
+                [
+                  {
+                    key: "save_replay",
+                    label: isEn ? "Save Instant Replay" : "保存当前即时回放",
+                    hint: isEn
+                      ? "Instant save with no confirmation. Replay toggle has no hotkey by design."
+                      : "直接保存无需二次确认；开启/暂停即时回放需在控制台或右下角托盘操作并二次确认",
+                  },
+                  {
+                    key: "toggle_record",
+                    label: isEn ? "Start / Stop Recording" : "开始 / 停止手动录制",
+                  },
+                  {
+                    key: "screenshot",
+                    label: isEn ? "Take Screenshot" : "无损截图",
+                  },
+                  {
+                    key: "add_bookmark",
+                    label: isEn ? "Add Highlight Bookmark" : "添加高光书签",
+                  },
+                  {
+                    key: "toggle_mic_mute",
+                    label: isEn ? "Mute / Unmute Mic" : "静音 / 恢复麦克风",
+                  },
+                  {
+                    key: "toggle_window",
+                    label: isEn ? "Show / Destroy UI Window" : "唤起 / 释放控制台界面",
+                  },
+                ] as const
+              ).map((item) => (
+                <SettingRow
+                  key={item.key}
+                  label={item.label}
+                  hint={"hint" in item ? item.hint : undefined}
+                >
+                  <input
+                    value={draft.hotkeys[item.key]}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        hotkeys: {
+                          ...draft.hotkeys,
+                          [item.key]: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="Alt+F10"
+                    className="w-44 bg-desk-bg border border-desk-border px-2.5 py-1.5 text-xs font-mono text-desk-text outline-none focus:border-desk-accent"
+                  />
+                </SettingRow>
+              ))}
+            </section>
+            <div className="flex justify-end">
+              <button
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    hotkeys: {
+                      save_replay: "Alt+F10",
+                      toggle_record: "Alt+F9",
+                      screenshot: "Alt+F1",
+                      add_bookmark: "Alt+F2",
+                      toggle_window: "Alt+Z",
+                      toggle_mic_mute: "Alt+M",
+                    },
+                  })
+                }
+                className="px-3 py-1.5 text-xs bg-desk-panel hover:bg-desk-raised border border-desk-border text-desk-muted hover:text-desk-text"
+              >
+                {isEn ? "Reset Default Hotkeys" : "恢复默认快捷键"}
+              </button>
+            </div>
           </div>
         )}
       </div>
