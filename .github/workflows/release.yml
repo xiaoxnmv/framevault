@@ -64,5 +64,5 @@ jobs:
           prerelease: ${{ steps.channel.outputs.is_prerelease }}
           generate_release_notes: true
           body: |
-            > **AI 编写说明 / AI Disclosure**: This project is developed with AI assistance and freely distributed under the **MIT License**.
+            > **自由分发与 AI 编写声明 / License & AI Notice**: 本项目遵循 **MIT 协议** 自由分发，代码与文档由 **AI 辅助编写完成**。 / This project is developed with **AI assistance** and freely distributed under the **MIT License**.
           files: dist-release/*
