@@ -530,8 +530,8 @@ fn mux_video_and_embedded_audio(
     Ok(())
 }
 
-/// Rolling segmented Instant Replay engine storing GOP-aligned `.ts` chunks on cache disk.
-/// Supports up to 2 hours (7200s) with near-zero RAM footprint and stream-copy save.
+/// Rolling segmented Instant Replay engine storing GOP-aligned `.ts` chunks on cache disk
+/// plus rolling WASAPI system/mic audio so `save_replay()` honors audio separation identically.
 pub struct ActiveReplayBuffer {
     pub session_dir: PathBuf,
     pub max_duration_secs: u32,
@@ -540,10 +540,16 @@ pub struct ActiveReplayBuffer {
     pub exe_name: Option<String>,
     pub effective: EffectiveSessionConfig,
     pub video_child: Child,
+    pub sys_audio_path: Option<PathBuf>,
+    pub mic_audio_path: Option<PathBuf>,
+    sys_audio: MutexOptionWasapi,
+    mic_audio: MutexOptionWasapi,
     pub started_at: Instant,
     pub bookmarks: Vec<Bookmark>,
     cleaner_stop: Arc<AtomicBool>,
 }
+
+type MutexOptionWasapi = parking_lot::Mutex<Option<WasapiCaptureHandle>>;
 
 impl ActiveReplayBuffer {
     pub fn start(
@@ -598,6 +604,45 @@ impl ActiveReplayBuffer {
 
         let video_child = cmd.spawn().map_err(|e| format!("启动即时回放失败: {e}"))?;
 
+        let want_sys = effective.audio.game.is_enabled() || effective.audio.system.is_enabled();
+        let want_mic = effective.audio.mic.is_enabled();
+
+        let (sys_audio_path, sys_audio) = if want_sys {
+            let wav = session_dir.join("replay_game.wav");
+            match start_wasapi_capture(
+                WasapiSource::SystemLoopback,
+                effective.audio.output_device_id.clone(),
+                wav.clone(),
+                None,
+            ) {
+                Ok(h) => (Some(wav), Some(h)),
+                Err(err) => {
+                    tracing::warn!("回放系统音频捕获启动失败: {err}");
+                    (None, None)
+                }
+            }
+        } else {
+            (None, None)
+        };
+
+        let (mic_audio_path, mic_audio) = if want_mic {
+            let wav = session_dir.join("replay_mic.wav");
+            match start_wasapi_capture(
+                WasapiSource::Microphone,
+                effective.audio.input_device_id.clone(),
+                wav.clone(),
+                None,
+            ) {
+                Ok(h) => (Some(wav), Some(h)),
+                Err(err) => {
+                    tracing::warn!("回放麦克风捕获启动失败: {err}");
+                    (None, None)
+                }
+            }
+        } else {
+            (None, None)
+        };
+
         // Background cleaner keeps only max_duration_secs worth of segments.
         let cleaner_stop = Arc::new(AtomicBool::new(false));
         let stop_clone = Arc::clone(&cleaner_stop);
@@ -627,6 +672,10 @@ impl ActiveReplayBuffer {
             exe_name,
             effective,
             video_child,
+            sys_audio_path,
+            mic_audio_path,
+            sys_audio: parking_lot::Mutex::new(sys_audio),
+            mic_audio: parking_lot::Mutex::new(mic_audio),
             started_at: Instant::now(),
             bookmarks: Vec::new(),
             cleaner_stop,
@@ -681,6 +730,7 @@ impl ActiveReplayBuffer {
         drop(list_file);
 
         let ext = container_ext(self.effective.video.container);
+        let raw_video = clip_dir.join(format!("clip_raw.{ext}"));
         let final_video = clip_dir.join(format!("clip.{ext}"));
         let mut cmd = ffmpeg_cmd();
         cmd.args([
@@ -696,11 +746,105 @@ impl ActiveReplayBuffer {
         ])
         .arg(&concat_list)
         .args(["-c", "copy", "-movflags", "+faststart"])
-        .arg(&final_video);
+        .arg(&raw_video);
         let status = cmd.status().map_err(|e| format!("导出即时回放失败: {e}"))?;
         let _ = fs::remove_file(&concat_list);
         if !status.success() {
             return Err("FFmpeg 拼接导出回放失败".to_string());
+        }
+
+        let fallback_ms = (segs.len() as u64) * (self.segment_secs as u64) * 1000;
+        let duration_ms = probe_duration_ms(&raw_video, fallback_ms);
+        let tail_secs = (duration_ms as f64 / 1000.0).max(1.0);
+
+        // Slice matching trailing audio windows from live replay WAV files if present.
+        let slice_audio = |src: Option<&PathBuf>, out_name: &str| -> Option<PathBuf> {
+            let src_path = src?;
+            if !src_path.is_file() || fs::metadata(src_path).map(|m| m.len()).unwrap_or(0) <= 44 {
+                return None;
+            }
+            let out_wav = clip_dir.join(out_name);
+            let mut sc = ffmpeg_cmd();
+            sc.args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-sseof",
+                &format!("-{tail_secs:.2}"),
+                "-i",
+            ])
+            .arg(src_path)
+            .args(["-c:a", "pcm_s16le"])
+            .arg(&out_wav);
+            if sc.status().map(|s| s.success()).unwrap_or(false) && out_wav.is_file() {
+                Some(out_wav)
+            } else {
+                None
+            }
+        };
+
+        let sys_wav = slice_audio(self.sys_audio_path.as_ref(), "clip_game.wav");
+        let mic_wav = slice_audio(self.mic_audio_path.as_ref(), "clip_mic.wav");
+        let routing = &self.effective.audio;
+
+        let embed_sys = (routing.game.embeds_in_video() || routing.system.embeds_in_video())
+            && sys_wav.is_some();
+        let embed_mic = routing.mic.embeds_in_video() && mic_wav.is_some();
+
+        if !embed_sys && !embed_mic {
+            fs::rename(&raw_video, &final_video)
+                .map_err(|e| format!("移动回放视频失败: {e}"))?;
+        } else {
+            mux_video_and_embedded_audio(
+                &raw_video,
+                sys_wav.as_deref().filter(|_| embed_sys),
+                mic_wav.as_deref().filter(|_| embed_mic),
+                &final_video,
+            )?;
+            let _ = fs::remove_file(&raw_video);
+        }
+
+        let mut separate_audio_tracks = Vec::new();
+        let want_sep_sys = routing.game.writes_separate() || routing.system.writes_separate();
+        if let Some(ref wav) = sys_wav {
+            if want_sep_sys {
+                let source_name = if routing.game.writes_separate() {
+                    "game"
+                } else {
+                    "system"
+                };
+                let out_path = transcode_wav_if_needed(wav, routing.separate_format)?;
+                separate_audio_tracks.push(AudioTrackFile {
+                    source: source_name.to_string(),
+                    path: out_path.to_string_lossy().to_string(),
+                    format: out_path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("wav")
+                        .to_string(),
+                    embedded_in_video: embed_sys,
+                });
+            } else {
+                let _ = fs::remove_file(wav);
+            }
+        }
+        if let Some(ref wav) = mic_wav {
+            if routing.mic.writes_separate() {
+                let out_path = transcode_wav_if_needed(wav, routing.separate_format)?;
+                separate_audio_tracks.push(AudioTrackFile {
+                    source: "mic".to_string(),
+                    path: out_path.to_string_lossy().to_string(),
+                    format: out_path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("wav")
+                        .to_string(),
+                    embedded_in_video: embed_mic,
+                });
+            } else {
+                let _ = fs::remove_file(wav);
+            }
         }
 
         let thumb_path_buf = clip_dir.join("clip_thumb.jpg");
@@ -718,9 +862,8 @@ impl ActiveReplayBuffer {
             None
         };
 
-        let fallback_ms = (segs.len() as u64) * (self.segment_secs as u64) * 1000;
-        let duration_ms = probe_duration_ms(&final_video, fallback_ms);
         let size_bytes = fs::metadata(&final_video).map(|m| m.len()).unwrap_or(0);
+        let (cfg_embedded, cfg_has_mic, cfg_mic_emb) = build_audio_track_flags(routing);
         let (w, h) = self.effective.video.resolution.dimensions();
 
         let meta = ClipMetadata {
@@ -738,10 +881,10 @@ impl ActiveReplayBuffer {
             thumb_path,
             bookmarks_path,
             bookmark_count: self.bookmarks.len(),
-            has_embedded_audio: false,
-            has_mic_track: false,
-            mic_embedded: false,
-            separate_audio_tracks: Vec::new(),
+            has_embedded_audio: cfg_embedded && (embed_sys || embed_mic),
+            has_mic_track: cfg_has_mic && mic_wav.is_some(),
+            mic_embedded: cfg_mic_emb && embed_mic,
+            separate_audio_tracks,
             profile_name: self.effective.profile_name.clone(),
             size_bytes,
         };
@@ -752,6 +895,12 @@ impl ActiveReplayBuffer {
 
     pub fn stop(self) {
         self.cleaner_stop.store(true, Ordering::SeqCst);
+        if let Some(h) = self.sys_audio.lock().take() {
+            let _ = h.stop();
+        }
+        if let Some(h) = self.mic_audio.lock().take() {
+            let _ = h.stop();
+        }
         graceful_stop_ffmpeg(self.video_child);
         let _ = fs::remove_dir_all(&self.session_dir);
     }
