@@ -4,6 +4,7 @@ import type {
   Bookmark,
   ClipMetadata,
   DriveInfo,
+  ResolvedAppFile,
   RunningWindowInfo,
   RuntimeSnapshot,
 } from "../types/ipc";
@@ -14,6 +15,8 @@ export const api = {
   getSnapshot: () => invoke<RuntimeSnapshot>("get_runtime_snapshot"),
   getDrives: () => invoke<DriveInfo[]>("get_drives"),
   getRunningWindows: () => invoke<RunningWindowInfo[]>("get_running_windows"),
+  resolveAppShortcut: (path: string) =>
+    invoke<ResolvedAppFile>("resolve_app_shortcut", { path }),
   toggleReplay: () => invoke<RuntimeSnapshot>("toggle_replay"),
   toggleRecording: () => invoke<RuntimeSnapshot>("toggle_recording"),
   toggleMicMute: () => invoke<RuntimeSnapshot>("toggle_mic_mute"),

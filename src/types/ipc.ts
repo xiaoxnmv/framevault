@@ -209,3 +209,10 @@ export interface RunningWindowInfo {
   is_foreground: boolean;
   is_fullscreen_like: boolean;
 }
+
+export interface ResolvedAppFile {
+  display_name: string;
+  exe_name: string;
+  resolved_path: string;
+  from_shortcut: boolean;
+}

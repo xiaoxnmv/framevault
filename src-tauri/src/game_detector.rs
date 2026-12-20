@@ -9,6 +9,112 @@ pub struct RunningWindowInfo {
     pub is_fullscreen_like: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResolvedAppFile {
+    pub display_name: String,
+    pub exe_name: String,
+    pub resolved_path: String,
+    pub from_shortcut: bool,
+}
+
+/// Resolve a `.lnk` shortcut or `.exe` file path into a clean `(display_name, exe_name)`.
+pub fn resolve_app_file(raw_path: &str) -> Result<ResolvedAppFile, String> {
+    let trimmed = raw_path.trim().trim_matches('"');
+    let path = std::path::Path::new(trimmed);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if ext == "exe" {
+        let exe_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| "无法读取可执行文件名".to_string())?
+            .to_string();
+        let display_name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&exe_name)
+            .to_string();
+        return Ok(ResolvedAppFile {
+            display_name,
+            exe_name,
+            resolved_path: trimmed.to_string(),
+            from_shortcut: false,
+        });
+    }
+
+    if ext == "lnk" {
+        #[cfg(windows)]
+        {
+            let target = resolve_lnk_target_windows(trimmed)?;
+            let target_path = std::path::Path::new(&target);
+            let exe_name = target_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| "快捷方式目标不是有效的可执行文件".to_string())?
+                .to_string();
+            let display_name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&exe_name)
+                .to_string();
+            return Ok(ResolvedAppFile {
+                display_name,
+                exe_name,
+                resolved_path: target,
+                from_shortcut: true,
+            });
+        }
+        #[cfg(not(windows))]
+        {
+            return Err("仅支持在 Windows 上解析 .lnk 快捷方式".to_string());
+        }
+    }
+
+    Err("仅支持 .exe 可执行文件或 .lnk 快捷方式".to_string())
+}
+
+#[cfg(windows)]
+fn resolve_lnk_target_windows(lnk_path: &str) -> Result<String, String> {
+    use windows::core::{Interface, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED, STGM_READ,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| format!("初始化快捷方式解析器失败: {e}"))?;
+        let persist: IPersistFile = link
+            .cast()
+            .map_err(|e| format!("获取 IPersistFile 失败: {e}"))?;
+
+        let wide: Vec<u16> = lnk_path.encode_utf16().chain(std::iter::once(0)).collect();
+        persist
+            .Load(PCWSTR(wide.as_ptr()), STGM_READ)
+            .map_err(|e| format!("读取快捷方式失败: {e}"))?;
+
+        let mut target_buf = vec![0u16; 1024];
+        link.GetPath(&mut target_buf, std::ptr::null_mut(), 0)
+            .map_err(|e| format!("解析快捷方式目标路径失败: {e}"))?;
+
+        let len = target_buf
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(target_buf.len());
+        let resolved = String::from_utf16_lossy(&target_buf[..len]).trim().to_string();
+        if resolved.is_empty() {
+            return Err("快捷方式未指向本地可执行文件（可能是 URL 或应用商店快捷方式）".to_string());
+        }
+        Ok(resolved)
+    }
+}
+
 #[cfg(windows)]
 fn process_exe_name(pid: u32) -> Option<String> {
     use windows::Win32::Foundation::CloseHandle;
@@ -138,4 +244,19 @@ pub fn enumerate_running_windows() -> Vec<RunningWindowInfo> {
 #[cfg(not(windows))]
 pub fn enumerate_running_windows() -> Vec<RunningWindowInfo> {
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_app_file_handles_exe_and_rejects_other_extensions() {
+        let exe = resolve_app_file("C:\\Games\\Valorant\\VALORANT-Win64-Shipping.exe").unwrap();
+        assert_eq!(exe.exe_name, "VALORANT-Win64-Shipping.exe");
+        assert_eq!(exe.display_name, "VALORANT-Win64-Shipping");
+        assert!(!exe.from_shortcut);
+
+        assert!(resolve_app_file("C:\\Users\\test\\notes.txt").is_err());
+    }
 }

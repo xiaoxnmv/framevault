@@ -3,8 +3,11 @@ use crate::capture::capture_screenshot_png;
 use crate::capture::muxer::ClipMetadata;
 use crate::capture::ring_buffer::Bookmark;
 use crate::config::{enumerate_drives, is_system_drive_path, save_config, AppConfig, DriveInfo};
-use crate::game_detector::{enumerate_running_windows, RunningWindowInfo};
+use crate::game_detector::{
+    enumerate_running_windows, resolve_app_file, ResolvedAppFile, RunningWindowInfo,
+};
 use crate::library::{delete_clip_bundle, load_clip_bookmarks, open_in_explorer, scan_clips};
+use crate::refresh_tray_menu;
 use crate::window_manager::destroy_main_window;
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
@@ -15,7 +18,11 @@ pub fn get_config(state: State<'_, AppState>) -> AppConfig {
 }
 
 #[tauri::command]
-pub fn update_config(state: State<'_, AppState>, mut config: AppConfig) -> Result<AppConfig, String> {
+pub fn update_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mut config: AppConfig,
+) -> Result<AppConfig, String> {
     config.sanitize();
     save_config(&config)?;
     state.ring_buffer.lock().configure(
@@ -25,6 +32,7 @@ pub fn update_config(state: State<'_, AppState>, mut config: AppConfig) -> Resul
         config.replay.disk_spill_enabled,
     );
     *state.config.lock() = config.clone();
+    refresh_tray_menu(&app);
     *state.status_message.lock() = if is_system_drive_path(&config.storage.output_dir)
         || is_system_drive_path(&config.storage.cache_dir)
     {
@@ -51,19 +59,26 @@ pub fn get_running_windows() -> Vec<RunningWindowInfo> {
 }
 
 #[tauri::command]
-pub fn toggle_replay(state: State<'_, AppState>) -> RuntimeSnapshot {
+pub fn resolve_app_shortcut(path: String) -> Result<ResolvedAppFile, String> {
+    resolve_app_file(&path)
+}
+
+#[tauri::command]
+pub fn toggle_replay(app: AppHandle, state: State<'_, AppState>) -> RuntimeSnapshot {
     state.toggle_replay();
+    refresh_tray_menu(&app);
     state.snapshot()
 }
 
 #[tauri::command]
-pub fn toggle_recording(state: State<'_, AppState>) -> RuntimeSnapshot {
+pub fn toggle_recording(app: AppHandle, state: State<'_, AppState>) -> RuntimeSnapshot {
     state.toggle_recording();
+    refresh_tray_menu(&app);
     state.snapshot()
 }
 
 #[tauri::command]
-pub fn toggle_mic_mute(state: State<'_, AppState>) -> RuntimeSnapshot {
+pub fn toggle_mic_mute(app: AppHandle, state: State<'_, AppState>) -> RuntimeSnapshot {
     let mut muted = state.mic_muted.lock();
     *muted = !*muted;
     *state.status_message.lock() = if *muted {
@@ -72,6 +87,7 @@ pub fn toggle_mic_mute(state: State<'_, AppState>) -> RuntimeSnapshot {
         "麦克风已开启".to_string()
     };
     drop(muted);
+    refresh_tray_menu(&app);
     state.snapshot()
 }
 

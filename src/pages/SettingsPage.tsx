@@ -1,11 +1,23 @@
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { AlertTriangle, FolderOpen, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  FilePlus2,
+  FolderOpen,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { useI18n } from "../i18n";
 import type {
   AppConfig,
   AudioRouteMode,
+  CaptureTargetKind,
   DriveInfo,
   EncoderCapabilities,
   GameRule,
@@ -40,6 +52,15 @@ export function SettingsPage({
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [windows, setWindows] = useState<RunningWindowInfo[]>([]);
   const [saving, setSaving] = useState(false);
+  const [ruleSearch, setRuleSearch] = useState("");
+  const [ruleNotice, setRuleNotice] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [manualName, setManualName] = useState("");
+  const [manualExe, setManualExe] = useState("");
+  const [manualTitle, setManualTitle] = useState("");
+  const [manualAction, setManualAction] = useState<GameRuleAction>("replay");
+  const [manualTarget, setManualTarget] = useState<CaptureTargetKind>("window");
+  const [manualPresetId, setManualPresetId] = useState<string>("game_only_no_mic");
 
   useEffect(() => {
     setDraft(config);
@@ -53,6 +74,111 @@ export function SettingsPage({
     api.getDrives().then(setDrives).catch(() => {});
     api.getRunningWindows().then(setWindows).catch(() => {});
   }, []);
+
+  const appendRule = (rule: GameRule) => {
+    setDraft((prev) => {
+      const exists = prev.automation.game_rules.some(
+        (r) =>
+          r.exe_name.toLowerCase() === rule.exe_name.toLowerCase() &&
+          (r.window_title_contains ?? "") === (rule.window_title_contains ?? "")
+      );
+      if (exists) {
+        setRuleNotice(t("rules.existsNotice", { exe: rule.exe_name }));
+        return prev;
+      }
+      setRuleNotice(
+        t("rules.addedNotice", { name: rule.display_name, exe: rule.exe_name })
+      );
+      return {
+        ...prev,
+        automation: {
+          ...prev.automation,
+          game_rules: [rule, ...prev.automation.game_rules],
+        },
+      };
+    });
+  };
+
+  const handleImportPaths = async (paths: string[]) => {
+    for (const p of paths) {
+      try {
+        const resolved = await api.resolveAppShortcut(p);
+        appendRule({
+          id: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          display_name: resolved.display_name,
+          exe_name: resolved.exe_name,
+          window_title_contains: null,
+          enabled: true,
+          action: manualAction,
+          capture_target: manualTarget,
+          audio_preset_id: manualPresetId || null,
+          audio_override: null,
+          video_override: null,
+        });
+      } catch (err) {
+        setRuleNotice(String(err));
+      }
+    }
+  };
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "over" || event.payload.type === "enter") {
+          setIsDragOver(true);
+        } else if (event.payload.type === "leave") {
+          setIsDragOver(false);
+        } else if (event.payload.type === "drop") {
+          setIsDragOver(false);
+          if (event.payload.paths.length > 0) {
+            setTab("rules");
+            handleImportPaths(event.payload.paths);
+          }
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, [manualAction, manualTarget, manualPresetId]);
+
+  const pickAppFile = async () => {
+    const selected = await openDialog({
+      multiple: true,
+      filters: [{ name: "Executable / Shortcut", extensions: ["exe", "lnk"] }],
+    });
+    if (typeof selected === "string") {
+      await handleImportPaths([selected]);
+    } else if (Array.isArray(selected) && selected.length > 0) {
+      await handleImportPaths(selected);
+    }
+  };
+
+  const handleManualAdd = () => {
+    const exeRaw = manualExe.trim();
+    if (!exeRaw) return;
+    const exeName = exeRaw.toLowerCase().endsWith(".exe") ? exeRaw : `${exeRaw}.exe`;
+    const displayName = manualName.trim() || exeName.replace(/\.exe$/i, "");
+    appendRule({
+      id: `rule-${Date.now()}`,
+      display_name: displayName,
+      exe_name: exeName,
+      window_title_contains: manualTitle.trim() || null,
+      enabled: true,
+      action: manualAction,
+      capture_target: manualTarget,
+      audio_preset_id: manualPresetId || null,
+      audio_override: null,
+      video_override: null,
+    });
+    setManualName("");
+    setManualExe("");
+    setManualTitle("");
+  };
 
   const refreshWindows = () => {
     api.getRunningWindows().then(setWindows).catch(() => {});
@@ -82,29 +208,18 @@ export function SettingsPage({
   };
 
   const addRuleFromWindow = (win: RunningWindowInfo) => {
-    const exists = draft.automation.game_rules.some(
-      (r) => r.exe_name.toLowerCase() === win.exe_name.toLowerCase()
-    );
-    if (exists) return;
     const displayName = win.exe_name.replace(/\.exe$/i, "");
-    const rule: GameRule = {
+    appendRule({
       id: `rule-${Date.now()}`,
       display_name: displayName,
       exe_name: win.exe_name,
       window_title_contains: null,
       enabled: true,
-      action: "replay",
-      capture_target: "window",
-      audio_preset_id: "game_only_no_mic",
+      action: manualAction,
+      capture_target: manualTarget,
+      audio_preset_id: manualPresetId || null,
       audio_override: null,
       video_override: null,
-    };
-    setDraft({
-      ...draft,
-      automation: {
-        ...draft.automation,
-        game_rules: [...draft.automation.game_rules, rule],
-      },
     });
   };
 
@@ -592,87 +707,232 @@ export function SettingsPage({
             </label>
           </div>
 
-          {/* Configured game rules */}
+          {/* Drag & drop .exe / .lnk shortcut zone */}
+          <div
+            className={`border-2 border-dashed p-5 flex items-center justify-between gap-4 ${
+              isDragOver
+                ? "border-desk-accent bg-desk-raised"
+                : "border-desk-border bg-desk-panel"
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Upload className="w-5 h-5 text-desk-accent shrink-0" />
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-desk-text">
+                  {t("rules.dropTitle")}
+                </div>
+                <div className="text-xs text-desk-dim mt-0.5">
+                  {t("rules.dropHint")}
+                </div>
+              </div>
+            </div>
+            <button
+              onClick={pickAppFile}
+              className="flex items-center gap-1.5 px-3 py-2 text-xs bg-desk-raised hover:bg-desk-bg border border-desk-borderStrong text-desk-text shrink-0"
+            >
+              <FilePlus2 className="w-3.5 h-3.5" />
+              <span>{t("rules.pickFile")}</span>
+            </button>
+          </div>
+
+          {ruleNotice && (
+            <div className="px-3.5 py-2 text-xs border border-desk-accent bg-desk-panel text-desk-text">
+              {ruleNotice}
+            </div>
+          )}
+
+          {/* Manual add rule form */}
           <div className="bg-desk-panel border border-desk-border p-4 space-y-3">
             <div className="text-xs font-medium text-desk-text">
-              已配置的游戏 / 软件独立规则（不同游戏自动套用不同音轨与麦克风策略）
+              {t("rules.manualTitle")}
             </div>
-            {draft.automation.game_rules.length === 0 ? (
-              <p className="text-xs text-desk-dim">
-                尚未添加规则。可从下方「当前运行程序」一键添加，添加后会同步显示在左侧边栏。
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {draft.automation.game_rules.map((rule) => (
-                  <div
-                    key={rule.id}
-                    className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-desk-bg border border-desk-border p-2.5"
-                  >
-                    <input
-                      value={rule.display_name}
-                      onChange={(e) =>
-                        updateRule(rule.id, { display_name: e.target.value })
-                      }
-                      className="md:col-span-3 bg-desk-panel border border-desk-border px-2 py-1 text-xs text-desk-text"
-                    />
-                    <span className="md:col-span-3 text-[11px] font-mono text-desk-dim truncate">
-                      {rule.exe_name}
-                    </span>
-                    <select
-                      value={rule.action}
-                      onChange={(e) =>
-                        updateRule(rule.id, {
-                          action: e.target.value as GameRuleAction,
-                        })
-                      }
-                      className="md:col-span-2 bg-desk-panel border border-desk-border px-2 py-1 text-xs text-desk-text"
-                    >
-                      <option value="replay">自动即时回放</option>
-                      <option value="record">自动全程录制</option>
-                      <option value="both">回放+录制</option>
-                      <option value="ignore">忽略</option>
-                    </select>
-                    <select
-                      value={rule.audio_preset_id ?? ""}
-                      onChange={(e) =>
-                        updateRule(rule.id, {
-                          audio_preset_id: e.target.value || null,
-                        })
-                      }
-                      className="md:col-span-3 bg-desk-panel border border-desk-border px-2 py-1 text-xs text-desk-text"
-                    >
-                      <option value="">跟随全局默认</option>
-                      {draft.audio_presets.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      onClick={() => deleteRule(rule.id)}
-                      className="md:col-span-1 flex justify-center p-1.5 text-desk-muted hover:text-desk-rec"
-                      title="删除规则"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
+              <input
+                value={manualName}
+                onChange={(e) => setManualName(e.target.value)}
+                placeholder={t("rules.namePlaceholder")}
+                className="md:col-span-3 bg-desk-bg border border-desk-border px-2.5 py-1.5 text-xs text-desk-text"
+              />
+              <input
+                value={manualExe}
+                onChange={(e) => setManualExe(e.target.value)}
+                placeholder={t("rules.exePlaceholder")}
+                className="md:col-span-3 bg-desk-bg border border-desk-border px-2.5 py-1.5 text-xs font-mono text-desk-text"
+              />
+              <input
+                value={manualTitle}
+                onChange={(e) => setManualTitle(e.target.value)}
+                placeholder={t("rules.titlePlaceholder")}
+                className="md:col-span-2 bg-desk-bg border border-desk-border px-2.5 py-1.5 text-xs text-desk-text"
+              />
+              <select
+                value={manualAction}
+                onChange={(e) => setManualAction(e.target.value as GameRuleAction)}
+                className="md:col-span-2 bg-desk-bg border border-desk-border px-2 py-1.5 text-xs text-desk-text"
+              >
+                <option value="replay">{t("rules.action.replay")}</option>
+                <option value="record">{t("rules.action.record")}</option>
+                <option value="both">{t("rules.action.both")}</option>
+                <option value="ignore">{t("rules.action.ignore")}</option>
+              </select>
+              <select
+                value={manualTarget}
+                onChange={(e) => setManualTarget(e.target.value as CaptureTargetKind)}
+                className="md:col-span-2 bg-desk-bg border border-desk-border px-2 py-1.5 text-xs text-desk-text"
+              >
+                <option value="window">{t("rules.target.window")}</option>
+                <option value="monitor">{t("rules.target.monitor")}</option>
+              </select>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <select
+                value={manualPresetId}
+                onChange={(e) => setManualPresetId(e.target.value)}
+                className="bg-desk-bg border border-desk-border px-2.5 py-1.5 text-xs text-desk-text min-w-[220px]"
+              >
+                <option value="">{t("rules.followGlobal")}</option>
+                {draft.audio_presets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
                 ))}
+              </select>
+              <button
+                onClick={handleManualAdd}
+                disabled={!manualExe.trim()}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs bg-desk-accent hover:bg-desk-accentHover disabled:opacity-40 text-white font-medium border border-desk-accent"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{t("common.add")}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Configured game rules + search */}
+          <div className="bg-desk-panel border border-desk-border p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="text-xs font-medium text-desk-text">
+                {t("rules.configuredTitle")} ({draft.automation.game_rules.length})
               </div>
-            )}
+              <div className="flex items-center gap-1.5 bg-desk-bg border border-desk-border px-2 py-1">
+                <Search className="w-3.5 h-3.5 text-desk-dim" />
+                <input
+                  value={ruleSearch}
+                  onChange={(e) => setRuleSearch(e.target.value)}
+                  placeholder={t("rules.searchPlaceholder")}
+                  className="bg-transparent text-xs text-desk-text outline-none w-52"
+                />
+              </div>
+            </div>
+            {(() => {
+              const q = ruleSearch.trim().toLowerCase();
+              const visibleRules = q
+                ? draft.automation.game_rules.filter(
+                    (r) =>
+                      r.display_name.toLowerCase().includes(q) ||
+                      r.exe_name.toLowerCase().includes(q) ||
+                      (r.window_title_contains ?? "").toLowerCase().includes(q)
+                  )
+                : draft.automation.game_rules;
+              if (visibleRules.length === 0) {
+                return <p className="text-xs text-desk-dim">{t("rules.empty")}</p>;
+              }
+              return (
+                <div className="space-y-2">
+                  {visibleRules.map((rule) => (
+                    <div
+                      key={rule.id}
+                      className={`grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-desk-bg border border-desk-border p-2.5 ${
+                        rule.enabled ? "" : "opacity-55"
+                      }`}
+                    >
+                      <div className="md:col-span-3 flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={rule.enabled}
+                          onChange={(e) =>
+                            updateRule(rule.id, { enabled: e.target.checked })
+                          }
+                        />
+                        <input
+                          value={rule.display_name}
+                          onChange={(e) =>
+                            updateRule(rule.id, { display_name: e.target.value })
+                          }
+                          className="w-full bg-desk-panel border border-desk-border px-2 py-1 text-xs text-desk-text"
+                        />
+                      </div>
+                      <span className="md:col-span-2 text-[11px] font-mono text-desk-dim truncate">
+                        {rule.exe_name}
+                      </span>
+                      <select
+                        value={rule.action}
+                        onChange={(e) =>
+                          updateRule(rule.id, {
+                            action: e.target.value as GameRuleAction,
+                          })
+                        }
+                        className="md:col-span-2 bg-desk-panel border border-desk-border px-2 py-1 text-xs text-desk-text"
+                      >
+                        <option value="replay">{t("rules.action.replay")}</option>
+                        <option value="record">{t("rules.action.record")}</option>
+                        <option value="both">{t("rules.action.both")}</option>
+                        <option value="ignore">{t("rules.action.ignore")}</option>
+                      </select>
+                      <select
+                        value={rule.capture_target}
+                        onChange={(e) =>
+                          updateRule(rule.id, {
+                            capture_target: e.target.value as CaptureTargetKind,
+                          })
+                        }
+                        className="md:col-span-2 bg-desk-panel border border-desk-border px-2 py-1 text-xs text-desk-text"
+                      >
+                        <option value="window">{t("rules.target.window")}</option>
+                        <option value="monitor">{t("rules.target.monitor")}</option>
+                      </select>
+                      <select
+                        value={rule.audio_preset_id ?? ""}
+                        onChange={(e) =>
+                          updateRule(rule.id, {
+                            audio_preset_id: e.target.value || null,
+                          })
+                        }
+                        className="md:col-span-2 bg-desk-panel border border-desk-border px-2 py-1 text-xs text-desk-text"
+                      >
+                        <option value="">{t("rules.followGlobal")}</option>
+                        {draft.audio_presets.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        onClick={() => deleteRule(rule.id)}
+                        className="md:col-span-1 flex justify-center p-1.5 text-desk-muted hover:text-desk-rec"
+                        title="删除规则"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Quick add from running windows */}
           <div className="bg-desk-panel border border-desk-border p-4 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-desk-text">
-                从当前运行程序一键添加规则
+                {t("rules.runningTitle")}
               </span>
               <button
                 onClick={refreshWindows}
                 className="flex items-center gap-1 text-[11px] text-desk-muted hover:text-desk-text"
               >
                 <RefreshCw className="w-3 h-3" />
-                <span>刷新</span>
+                <span>{t("common.refresh")}</span>
               </button>
             </div>
             <div className="max-h-56 overflow-y-auto space-y-1">
