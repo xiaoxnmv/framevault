@@ -56,10 +56,14 @@ pub fn sanitize_folder_name(name: &str) -> String {
 }
 
 pub fn allocate_clip_directory(output_dir: &str, game_name: &str) -> Result<PathBuf, String> {
-    let stamp = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
-    let folder = Path::new(output_dir)
-        .join(sanitize_folder_name(game_name))
-        .join(stamp);
+    let base_stamp = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+    let parent = Path::new(output_dir).join(sanitize_folder_name(game_name));
+    let mut folder = parent.join(&base_stamp);
+    let mut seq = 2u32;
+    while folder.exists() {
+        folder = parent.join(format!("{base_stamp}_{seq}"));
+        seq += 1;
+    }
     fs::create_dir_all(&folder).map_err(|e| format!("创建录像目录失败: {e}"))?;
     Ok(folder)
 }

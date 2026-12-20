@@ -7,7 +7,7 @@ import {
   Scissors,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, formatBytes, formatDuration } from "../api/client";
+import { api, formatBytes, formatDuration, formatRecordedAt } from "../api/client";
 import { useI18n } from "../i18n";
 import type { Bookmark, ClipMetadata } from "../types/ipc";
 
@@ -133,8 +133,10 @@ export function PreviewPage({
               {clip.game_name}
             </h1>
             <p className="text-[11px] font-mono text-desk-dim">
+              {formatRecordedAt(clip.created_at_iso)} · {formatDuration(clip.duration_ms)} ·{" "}
               {clip.width}×{clip.height} · {clip.fps}fps ·{" "}
               {clip.codec.toUpperCase()} · {formatBytes(clip.size_bytes)}
+              {clip.exe_name ? ` · ${clip.exe_name}` : ""}
             </p>
           </div>
         </div>

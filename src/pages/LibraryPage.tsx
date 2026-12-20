@@ -1,5 +1,6 @@
-import { Bookmark, Film, FolderOpen, Mic, Trash2 } from "lucide-react";
-import { api, formatBytes, formatDuration } from "../api/client";
+import { Bookmark, Clock, Film, FolderOpen, Mic, Search, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { api, formatBytes, formatDuration, formatRecordedAt } from "../api/client";
 import { useI18n } from "../i18n";
 import type { ClipMetadata } from "../types/ipc";
 
@@ -11,6 +12,8 @@ interface LibraryPageProps {
   onRevealClip: (clip: ClipMetadata) => void;
 }
 
+type SortKey = "newest" | "oldest" | "longest" | "largest";
+
 export function LibraryPage({
   gameFilter,
   clips,
@@ -18,14 +21,33 @@ export function LibraryPage({
   onDeleteClip,
   onRevealClip,
 }: LibraryPageProps) {
-  const { t } = useI18n();
-  const filtered = gameFilter
-    ? clips.filter((c) => c.game_name === gameFilter)
-    : clips;
+  const { t, locale } = useI18n();
+  const isEn = locale === "en-US";
+  const [query, setQuery] = useState("");
+  const [sortBy, setSortBy] = useState<SortKey>("newest");
+
+  const q = query.trim().toLowerCase();
+  const filtered = clips
+    .filter((c) => (!gameFilter ? true : c.game_name === gameFilter))
+    .filter((c) => {
+      if (!q) return true;
+      return (
+        c.game_name.toLowerCase().includes(q) ||
+        (c.exe_name ?? "").toLowerCase().includes(q) ||
+        c.profile_name.toLowerCase().includes(q) ||
+        formatRecordedAt(c.created_at_iso).toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      if (sortBy === "oldest") return a.created_at_iso.localeCompare(b.created_at_iso);
+      if (sortBy === "longest") return b.duration_ms - a.duration_ms;
+      if (sortBy === "largest") return b.size_bytes - a.size_bytes;
+      return b.created_at_iso.localeCompare(a.created_at_iso);
+    });
 
   return (
     <div className="p-6 space-y-4">
-      <div className="flex items-center justify-between border-b border-desk-border pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-desk-border pb-3">
         <div>
           <h1 className="text-lg font-semibold text-desk-text">
             {gameFilter ? gameFilter : t("nav.allClips")}
@@ -33,6 +55,32 @@ export function LibraryPage({
           <p className="text-xs text-desk-dim mt-0.5 font-mono">
             {t("lib.count", { n: filtered.length })}
           </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 bg-desk-panel border border-desk-border px-2.5 py-1.5">
+            <Search className="w-3.5 h-3.5 text-desk-dim" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={
+                isEn
+                  ? "Search game, exe, time..."
+                  : "搜索游戏名、进程、录制时间..."
+              }
+              className="bg-transparent text-xs text-desk-text outline-none w-48"
+            />
+          </div>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortKey)}
+            className="bg-desk-panel border border-desk-border px-2.5 py-1.5 text-xs text-desk-text outline-none"
+          >
+            <option value="newest">{isEn ? "Newest" : "最新录制"}</option>
+            <option value="oldest">{isEn ? "Oldest" : "最早录制"}</option>
+            <option value="longest">{isEn ? "Longest" : "时长最长"}</option>
+            <option value="largest">{isEn ? "Largest" : "文件最大"}</option>
+          </select>
         </div>
       </div>
 
@@ -66,28 +114,43 @@ export function LibraryPage({
                 ) : (
                   <Film className="w-7 h-7 text-desk-dim" />
                 )}
-                <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 text-[11px] font-mono bg-black/80 text-desk-text border border-desk-border">
+                <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 text-[11px] font-mono bg-black/85 text-desk-text border border-desk-border">
                   {formatDuration(clip.duration_ms)}
                 </span>
-                <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 text-[10px] font-mono bg-black/80 text-desk-muted border border-desk-border">
+                <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 text-[10px] font-mono bg-black/85 text-desk-muted border border-desk-border">
                   {clip.width}×{clip.height} · {clip.fps}fps
                 </span>
               </button>
 
               <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
-                <div>
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-medium text-desk-text truncate">
                       {clip.game_name}
                     </span>
-                    <span className="text-[11px] font-mono text-desk-dim uppercase">
-                      {clip.container}
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 bg-desk-bg border border-desk-border text-desk-muted uppercase shrink-0">
+                      {clip.codec} · {clip.container}
                     </span>
                   </div>
-                  <div className="text-[11px] text-desk-dim mt-1 font-mono">
-                    {clip.profile_name} · {formatBytes(clip.size_bytes)}
+
+                  {/* Clear recorded timestamp + exe name */}
+                  <div className="flex items-center gap-1.5 text-[11px] font-mono text-desk-muted">
+                    <Clock className="w-3 h-3 shrink-0 text-desk-dim" />
+                    <span>{formatRecordedAt(clip.created_at_iso)}</span>
                   </div>
-                  <div className="flex items-center gap-2 mt-2 flex-wrap">
+
+                  {clip.exe_name && (
+                    <div className="text-[11px] font-mono text-desk-dim truncate">
+                      {clip.exe_name}
+                    </div>
+                  )}
+
+                  <div className="text-[11px] font-mono text-desk-dim flex items-center justify-between gap-2">
+                    <span className="truncate">{clip.profile_name}</span>
+                    <span className="shrink-0">{formatBytes(clip.size_bytes)}</span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 pt-1 flex-wrap">
                     {!clip.has_embedded_audio && (
                       <span className="text-[10px] px-1.5 py-0.5 border border-desk-border text-desk-muted">
                         {t("lib.noEmbeddedAudio")}
@@ -117,14 +180,14 @@ export function LibraryPage({
                   <button
                     onClick={() => onRevealClip(clip)}
                     className="p-1.5 text-desk-muted hover:text-desk-text hover:bg-desk-raised border border-transparent hover:border-desk-border"
-                    title="在资源管理器中显示"
+                    title={isEn ? "Reveal in Explorer" : "在资源管理器中显示"}
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => onDeleteClip(clip)}
                     className="p-1.5 text-desk-muted hover:text-desk-rec hover:bg-desk-raised border border-transparent hover:border-desk-border"
-                    title="删除录像包"
+                    title={isEn ? "Delete clip bundle" : "删除录像包"}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
