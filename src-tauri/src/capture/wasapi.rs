@@ -299,15 +299,37 @@ fn run_wasapi_loop(
             .GetService()
             .map_err(|e| format!("获取 IAudioCaptureClient 失败: {e}"))?;
 
-        // Create WAV with placeholder header; patch sizes on stop.
+        // Write a valid RIFF WAVE header immediately so concurrent readers (e.g. Save Replay)
+        // can always decode the live growing WAV file without hitting a zeroed header.
         let mut file = File::create(&output_wav).map_err(|e| format!("创建 WAV 失败: {e}"))?;
-        file.write_all(&[0u8; 44]).map_err(|e| e.to_string())?;
+        let byte_rate = sample_rate * (out_channels as u32) * 2;
+        let block_align = out_channels * 2;
+        let write_wav_header = |f: &mut File, data_len: u32| {
+            let riff_size = 36u32.saturating_add(data_len);
+            let _ = f.seek(SeekFrom::Start(0));
+            let _ = f.write_all(b"RIFF");
+            let _ = f.write_all(&riff_size.to_le_bytes());
+            let _ = f.write_all(b"WAVE");
+            let _ = f.write_all(b"fmt ");
+            let _ = f.write_all(&16u32.to_le_bytes());
+            let _ = f.write_all(&1u16.to_le_bytes()); // PCM
+            let _ = f.write_all(&out_channels.to_le_bytes());
+            let _ = f.write_all(&sample_rate.to_le_bytes());
+            let _ = f.write_all(&byte_rate.to_le_bytes());
+            let _ = f.write_all(&block_align.to_le_bytes());
+            let _ = f.write_all(&16u16.to_le_bytes());
+            let _ = f.write_all(b"data");
+            let _ = f.write_all(&data_len.to_le_bytes());
+        };
+        write_wav_header(&mut file, 0);
+        let _ = file.flush();
 
         client
             .Start()
             .map_err(|e| format!("启动 WASAPI 捕获失败: {e}"))?;
 
         let mut total_pcm_bytes = 0u64;
+        let mut last_header_flush = std::time::Instant::now();
         let mut pcm_scratch: Vec<u8> = Vec::with_capacity(16384);
 
         while !stop_flag.load(Ordering::Relaxed) {
@@ -375,30 +397,23 @@ fn run_wasapi_loop(
 
                 packet_frames = capture.GetNextPacketSize().unwrap_or(0);
             }
+
+            // Periodically patch header + flush so Save Replay can read live audio safely.
+            if last_header_flush.elapsed() >= Duration::from_millis(500) {
+                let end_pos = file.seek(SeekFrom::End(0)).unwrap_or(44 + total_pcm_bytes);
+                let live_len = total_pcm_bytes.min(u32::MAX as u64) as u32;
+                write_wav_header(&mut file, live_len);
+                let _ = file.seek(SeekFrom::Start(end_pos));
+                let _ = file.flush();
+                last_header_flush = std::time::Instant::now();
+            }
         }
 
         let _ = client.Stop();
 
         // Patch final RIFF WAVE header.
-        let byte_rate = sample_rate * (out_channels as u32) * 2;
-        let block_align = out_channels * 2;
         let data_len = total_pcm_bytes.min(u32::MAX as u64) as u32;
-        let riff_size = 36u32.saturating_add(data_len);
-
-        let _ = file.seek(SeekFrom::Start(0));
-        let _ = file.write_all(b"RIFF");
-        let _ = file.write_all(&riff_size.to_le_bytes());
-        let _ = file.write_all(b"WAVE");
-        let _ = file.write_all(b"fmt ");
-        let _ = file.write_all(&16u32.to_le_bytes());
-        let _ = file.write_all(&1u16.to_le_bytes()); // PCM
-        let _ = file.write_all(&out_channels.to_le_bytes());
-        let _ = file.write_all(&sample_rate.to_le_bytes());
-        let _ = file.write_all(&byte_rate.to_le_bytes());
-        let _ = file.write_all(&block_align.to_le_bytes());
-        let _ = file.write_all(&16u16.to_le_bytes());
-        let _ = file.write_all(b"data");
-        let _ = file.write_all(&data_len.to_le_bytes());
+        write_wav_header(&mut file, data_len);
         let _ = file.flush();
 
         Ok(total_pcm_bytes)

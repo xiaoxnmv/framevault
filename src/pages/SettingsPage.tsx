@@ -40,6 +40,93 @@ interface SettingsPageProps {
   onSave: (next: AppConfig) => Promise<void>;
 }
 
+/** Press-to-record hotkey capture control (no manual typing required). */
+function HotkeyRecorder({
+  value,
+  isEn,
+  onChange,
+}: {
+  value: string;
+  isEn: boolean;
+  onChange: (next: string) => void;
+}) {
+  const [listening, setListening] = useState(false);
+
+  useEffect(() => {
+    if (!listening) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setListening(false);
+        return;
+      }
+      if (
+        e.key === "Control" ||
+        e.key === "Alt" ||
+        e.key === "Shift" ||
+        e.key === "Meta"
+      ) {
+        return;
+      }
+      const parts: string[] = [];
+      if (e.ctrlKey) parts.push("Ctrl");
+      if (e.altKey) parts.push("Alt");
+      if (e.shiftKey) parts.push("Shift");
+      if (e.metaKey) parts.push("Super");
+
+      const code = e.code;
+      let keyLabel = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+      if (/^F([1-9]|1[0-2])$/.test(code)) {
+        keyLabel = code;
+      } else if (code.startsWith("Key")) {
+        keyLabel = code.slice(3);
+      } else if (code.startsWith("Digit")) {
+        keyLabel = code.slice(5);
+      } else if (code === "Space") {
+        keyLabel = "Space";
+      }
+
+      parts.push(keyLabel);
+      onChange(parts.join("+"));
+      setListening(false);
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [listening, onChange]);
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => setListening((v) => !v)}
+        className={`min-w-[176px] px-3 py-1.5 text-xs font-mono border text-center ${
+          listening
+            ? "bg-desk-raised border-desk-accent text-desk-accent"
+            : "bg-desk-bg hover:bg-desk-raised border-desk-border text-desk-text"
+        }`}
+      >
+        {listening
+          ? isEn
+            ? "Press keys... (Esc)"
+            : "请按下快捷键... (Esc)"
+          : value || (isEn ? "Click to bind" : "点击录制快捷键")}
+      </button>
+      {value && !listening && (
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          className="px-2 py-1.5 text-xs bg-desk-bg hover:bg-desk-raised border border-desk-border text-desk-dim hover:text-desk-text"
+          title={isEn ? "Clear" : "清除"}
+        >
+          ×
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Shared numeric + range slider control for precise fine-grained tuning. */
 function SliderNumberControl({
   value,
@@ -1227,19 +1314,18 @@ export function SettingsPage({
                   label={item.label}
                   hint={"hint" in item ? item.hint : undefined}
                 >
-                  <input
+                  <HotkeyRecorder
                     value={draft.hotkeys[item.key]}
-                    onChange={(e) =>
+                    isEn={isEn}
+                    onChange={(combo) =>
                       setDraft({
                         ...draft,
                         hotkeys: {
                           ...draft.hotkeys,
-                          [item.key]: e.target.value,
+                          [item.key]: combo,
                         },
                       })
                     }
-                    placeholder="Alt+F10"
-                    className="w-44 bg-desk-bg border border-desk-border px-2.5 py-1.5 text-xs font-mono text-desk-text outline-none focus:border-desk-accent"
                   />
                 </SettingRow>
               ))}

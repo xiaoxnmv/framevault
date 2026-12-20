@@ -1122,4 +1122,69 @@ mod tests {
         assert!(meta.bookmarks_path.is_some());
         assert!(meta.thumb_path.as_deref().map(|p| Path::new(p).is_file()).unwrap_or(false));
     }
+
+    #[test]
+    #[cfg(windows)]
+    fn end_to_end_embedded_audio_recording_contains_real_audio_stream() {
+        let tmp = tempfile::tempdir().unwrap();
+        let caps = probe_encoder_capabilities();
+        let eff = EffectiveSessionConfig {
+            profile_name: "全音轨正常录制".into(),
+            matched_rule_id: None,
+            action: GameRuleAction::Record,
+            capture_target: CaptureTargetKind::Monitor,
+            video: VideoConfig {
+                container: VideoContainer::Mp4,
+                codec: VideoCodec::H264,
+                resolution: ResolutionPreset::P720,
+                fps: 30,
+                bitrate_kbps: 4_000,
+                target_monitor_id: "primary".into(),
+            },
+            audio: AudioRoutingConfig {
+                game: AudioRouteMode::Embed,
+                system: AudioRouteMode::Embed,
+                mic: AudioRouteMode::Embed,
+                separate_format: SeparateAudioFormat::Aac,
+                output_device_id: None,
+                input_device_id: None,
+            },
+        };
+
+        let rec = ActiveRecording::start(
+            tmp.path().to_str().unwrap(),
+            "音频测试".into(),
+            None,
+            eff,
+            &caps,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .expect("start recording");
+
+        std::thread::sleep(Duration::from_millis(2200));
+        let meta = rec.stop().expect("stop recording");
+        assert!(meta.has_embedded_audio, "must mark embedded audio true");
+
+        // Verify with ffprobe that the output MP4 ACTUALLY contains an audio stream!
+        let probe = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "a",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+            ])
+            .arg(&meta.video_path)
+            .output()
+            .expect("ffprobe");
+        let audio_codecs = String::from_utf8_lossy(&probe.stdout);
+        assert!(
+            !audio_codecs.trim().is_empty(),
+            "expected real embedded audio stream in MP4, got empty (stderr={})",
+            String::from_utf8_lossy(&probe.stderr)
+        );
+    }
 }
