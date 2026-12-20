@@ -238,8 +238,14 @@ pub struct HotkeyConfig {
     pub toggle_mic_mute: String,
 }
 
+fn default_language() -> String {
+    "zh-CN".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
+    #[serde(default = "default_language")]
+    pub language: String,
     pub storage: StorageConfig,
     pub video: VideoConfig,
     pub replay: ReplayConfig,
@@ -274,6 +280,7 @@ impl Default for AppConfig {
         let cache_dir = base.join("Cache").to_string_lossy().to_string();
 
         Self {
+            language: default_language(),
             storage: StorageConfig {
                 output_dir,
                 cache_dir,
@@ -326,6 +333,9 @@ impl AppConfig {
             _ => 120,
         };
         self.video.bitrate_kbps = self.video.bitrate_kbps.clamp(2_000, 120_000);
+        if self.language != "zh-CN" && self.language != "en-US" {
+            self.language = default_language();
+        }
         if self.audio_presets.is_empty() {
             self.audio_presets = default_audio_presets();
         }

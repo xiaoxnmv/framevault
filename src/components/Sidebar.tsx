@@ -6,6 +6,7 @@ import {
   Monitor,
   Settings,
 } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { AppConfig, ClipMetadata, SessionMode } from "../types/ipc";
 
 export type NavTarget =
@@ -32,6 +33,7 @@ export function Sidebar({
   mode,
   onMinimizeDestroy,
 }: SidebarProps) {
+  const { t } = useI18n();
   // Merge configured game rules + games discovered from existing clips
   const gameCounts = new Map<string, number>();
   for (const clip of clips) {
@@ -99,7 +101,7 @@ export function Sidebar({
           }`}
         >
           <LayoutDashboard className="w-4 h-4 shrink-0" />
-          <span>控制台</span>
+          <span>{t("nav.dashboard")}</span>
         </button>
 
         <button
@@ -112,7 +114,7 @@ export function Sidebar({
         >
           <span className="flex items-center gap-2.5">
             <Film className="w-4 h-4 shrink-0" />
-            <span>全部录像</span>
+            <span>{t("nav.allClips")}</span>
           </span>
           <span className="text-xs font-mono text-desk-dim">{clips.length}</span>
         </button>
@@ -126,20 +128,20 @@ export function Sidebar({
           }`}
         >
           <Settings className="w-4 h-4 shrink-0" />
-          <span>参数与规则</span>
+          <span>{t("nav.settings")}</span>
         </button>
       </nav>
 
       {/* Games & apps section */}
       <div className="px-3 pt-3 pb-1.5 flex items-center justify-between">
         <span className="text-[11px] font-medium uppercase tracking-wider text-desk-dim">
-          游戏 / 软件分组
+          {t("nav.gamesGroup")}
         </span>
         <button
           onClick={() => onSelect({ kind: "settings", tab: "rules" })}
           className="text-[11px] text-desk-accent hover:underline"
         >
-          管理规则
+          {t("nav.manageRules")}
         </button>
       </div>
 
@@ -168,7 +170,9 @@ export function Sidebar({
                   ) : (
                     <Gamepad2 className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  <span className="text-sm truncate">{name}</span>
+                  <span className="text-sm truncate">
+                    {name === "桌面" ? t("nav.desktop") : name}
+                  </span>
                   {isCurrentTarget && (
                     <span
                       title="当前目标"
@@ -197,7 +201,7 @@ export function Sidebar({
           className="w-full flex items-center justify-center gap-2 px-2.5 py-2 text-xs text-desk-muted bg-desk-panel hover:bg-desk-raised hover:text-desk-text border border-desk-border"
         >
           <Minimize2 className="w-3.5 h-3.5" />
-          <span>退到托盘并释放界面内存</span>
+          <span>{t("nav.minimizeDestroy")}</span>
         </button>
       </div>
     </aside>

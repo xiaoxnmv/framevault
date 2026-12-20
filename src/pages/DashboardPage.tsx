@@ -9,6 +9,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { AUDIO_MODE_LABEL, RESOLUTION_LABEL, formatBytes, formatDuration } from "../api/client";
+import { useI18n } from "../i18n";
 import type { AppConfig, AudioPreset, RuntimeSnapshot } from "../types/ipc";
 
 interface DashboardPageProps {
@@ -34,6 +35,7 @@ export function DashboardPage({
   onApplyPreset,
   onOpenOutputDir,
 }: DashboardPageProps) {
+  const { t } = useI18n();
   const replayOn =
     snapshot.mode === "replay_active" || snapshot.mode === "replay_and_recording";
   const recordOn =
@@ -53,7 +55,7 @@ export function DashboardPage({
       {/* Top status bar */}
       <div className="flex items-start justify-between gap-4 border-b border-desk-border pb-4">
         <div>
-          <h1 className="text-lg font-semibold text-desk-text">控制台</h1>
+          <h1 className="text-lg font-semibold text-desk-text">{t("dash.title")}</h1>
           <p className="text-xs text-desk-muted mt-1">{snapshot.status_message}</p>
         </div>
         <button
@@ -61,7 +63,7 @@ export function DashboardPage({
           className="flex items-center gap-1.5 px-3 py-1.5 text-xs bg-desk-panel hover:bg-desk-raised border border-desk-border text-desk-text shrink-0"
         >
           <FolderOpen className="w-3.5 h-3.5" />
-          <span>打开录像目录</span>
+          <span>{t("common.openFolder")}</span>
         </button>
       </div>
 
@@ -84,10 +86,10 @@ export function DashboardPage({
                   : "border-desk-border text-desk-dim"
               }`}
             >
-              {replayOn ? "运行中" : "已停止"}
+              {replayOn ? t("common.running") : t("common.stopped")}
             </span>
           </div>
-          <span className="text-sm font-medium">即时回放</span>
+          <span className="text-sm font-medium">{t("dash.instantReplay")}</span>
           <span className="text-[11px] font-mono text-desk-dim mt-0.5">
             {config.hotkeys.save_replay} 保存
           </span>
@@ -114,10 +116,10 @@ export function DashboardPage({
                   : "border-desk-border text-desk-dim"
               }`}
             >
-              {recordOn ? "录制中" : "待命"}
+              {recordOn ? t("common.recording") : t("common.standby")}
             </span>
           </div>
-          <span className="text-sm font-medium">手动录制</span>
+          <span className="text-sm font-medium">{t("dash.manualRecord")}</span>
           <span className="text-[11px] font-mono text-desk-dim mt-0.5">
             {config.hotkeys.toggle_record}
           </span>
@@ -138,10 +140,10 @@ export function DashboardPage({
               <Mic className="w-4 h-4 text-desk-text" />
             )}
             <span className="text-[10px] font-mono text-desk-dim">
-              {snapshot.mic_muted ? "已静音" : "开启"}
+              {snapshot.mic_muted ? t("common.muted") : t("common.on")}
             </span>
           </div>
-          <span className="text-sm font-medium">麦克风</span>
+          <span className="text-sm font-medium">{t("dash.microphone")}</span>
           <span className="text-[11px] font-mono text-desk-dim mt-0.5">
             {config.hotkeys.toggle_mic_mute}
           </span>
@@ -152,7 +154,7 @@ export function DashboardPage({
           className="flex flex-col items-start p-3.5 border bg-desk-panel border-desk-border hover:border-desk-borderStrong text-desk-muted hover:text-desk-text text-left"
         >
           <Camera className="w-4 h-4 mb-2" />
-          <span className="text-sm font-medium">无损截图</span>
+          <span className="text-sm font-medium">{t("dash.screenshot")}</span>
           <span className="text-[11px] font-mono text-desk-dim mt-0.5">
             {config.hotkeys.screenshot}
           </span>
@@ -163,7 +165,7 @@ export function DashboardPage({
           className="flex flex-col items-start p-3.5 border bg-desk-panel border-desk-border hover:border-desk-borderStrong text-desk-muted hover:text-desk-text text-left"
         >
           <BookmarkPlus className="w-4 h-4 mb-2" />
-          <span className="text-sm font-medium">高光打点</span>
+          <span className="text-sm font-medium">{t("dash.bookmark")}</span>
           <span className="text-[11px] font-mono text-desk-dim mt-0.5">
             {config.hotkeys.add_bookmark}
           </span>
@@ -174,7 +176,7 @@ export function DashboardPage({
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div className="bg-desk-panel border border-desk-border p-4 space-y-2">
           <div className="text-[11px] uppercase tracking-wider text-desk-dim">
-            当前目标与策略
+            {t("dash.activeTarget")}
           </div>
           <div className="text-sm font-medium text-desk-text">
             {snapshot.active_game_name}
@@ -195,31 +197,31 @@ export function DashboardPage({
 
         <div className="bg-desk-panel border border-desk-border p-4 space-y-2">
           <div className="text-[11px] uppercase tracking-wider text-desk-dim">
-            当前音画分离路由
+            {t("dash.audioRouting")}
           </div>
           <div className="text-xs font-mono space-y-1.5 text-desk-text">
             <div className="flex justify-between border-b border-desk-border pb-1">
-              <span className="text-desk-muted">游戏进程音</span>
+              <span className="text-desk-muted">{t("dash.gameAudio")}</span>
               <span>{AUDIO_MODE_LABEL[snapshot.effective.audio.game]}</span>
             </div>
             <div className="flex justify-between border-b border-desk-border pb-1">
-              <span className="text-desk-muted">系统总声音</span>
+              <span className="text-desk-muted">{t("dash.systemAudio")}</span>
               <span>{AUDIO_MODE_LABEL[snapshot.effective.audio.system]}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-desk-muted">麦克风</span>
+              <span className="text-desk-muted">{t("dash.micAudio")}</span>
               <span>{AUDIO_MODE_LABEL[snapshot.effective.audio.mic]}</span>
             </div>
           </div>
           <div className="text-[11px] text-desk-dim">
-            独立音频格式：{snapshot.effective.audio.separate_format.toUpperCase()}
+            {t("dash.sepFormat")}：{snapshot.effective.audio.separate_format.toUpperCase()}
           </div>
         </div>
 
         <div className="bg-desk-panel border border-desk-border p-4 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] uppercase tracking-wider text-desk-dim">
-              智能双模式环形缓冲
+              {t("dash.ringBuffer")}
             </span>
             <Disc3 className="w-3.5 h-3.5 text-desk-dim" />
           </div>
@@ -234,8 +236,8 @@ export function DashboardPage({
             />
           </div>
           <div className="text-[11px] font-mono text-desk-dim flex justify-between">
-            <span>内存 {formatBytes(snapshot.buffer.ram_used_bytes)}</span>
-            <span>磁盘溢写 {formatBytes(snapshot.buffer.disk_used_bytes)}</span>
+            <span>{t("dash.ram")} {formatBytes(snapshot.buffer.ram_used_bytes)}</span>
+            <span>{t("dash.diskSpill")} {formatBytes(snapshot.buffer.disk_used_bytes)}</span>
           </div>
         </div>
       </div>
@@ -243,7 +245,7 @@ export function DashboardPage({
       {/* Quick audio preset switcher */}
       <div className="space-y-2.5">
         <h2 className="text-xs font-medium uppercase tracking-wider text-desk-dim">
-          全局音画分离快捷预设
+          {t("dash.presets")}
         </h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           {config.audio_presets.map((preset) => {
@@ -279,7 +281,7 @@ export function DashboardPage({
 
       {snapshot.last_screenshot_path && (
         <div className="bg-desk-panel border border-desk-border px-3.5 py-2.5 text-xs font-mono text-desk-muted truncate">
-          最近截图：{snapshot.last_screenshot_path}
+          {t("dash.recentShot")}：{snapshot.last_screenshot_path}
         </div>
       )}
     </div>

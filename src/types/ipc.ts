@@ -85,6 +85,7 @@ export interface HotkeyConfig {
 }
 
 export interface AppConfig {
+  language: string;
   storage: StorageConfig;
   video: VideoConfig;
   replay: ReplayConfig;

@@ -2,6 +2,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, FolderOpen, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import { useI18n } from "../i18n";
 import type {
   AppConfig,
   AudioRouteMode,
@@ -33,6 +34,7 @@ export function SettingsPage({
   monitors,
   onSave,
 }: SettingsPageProps) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [draft, setDraft] = useState<AppConfig>(config);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
@@ -131,24 +133,41 @@ export function SettingsPage({
   const isCPath = (p: string) => /^[cC]:/.test(p.trim());
 
   const tabs: { id: SettingsTab; label: string }[] = [
-    { id: "video", label: "画质与多屏" },
-    { id: "audio", label: "音画分离" },
-    { id: "storage", label: "回放与存储" },
-    { id: "rules", label: "游戏规则与自动化" },
+    { id: "video", label: t("settings.tab.video") },
+    { id: "audio", label: t("settings.tab.audio") },
+    { id: "storage", label: t("settings.tab.storage") },
+    { id: "rules", label: t("settings.tab.rules") },
   ];
 
   return (
     <div className="p-6 space-y-5 max-w-5xl">
       <div className="flex items-center justify-between border-b border-desk-border pb-3 gap-4">
-        <h1 className="text-lg font-semibold text-desk-text">参数与规则</h1>
-        <button
-          onClick={handleSave}
-          disabled={saving}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs bg-desk-accent hover:bg-desk-accentHover text-white font-medium border border-desk-accent"
-        >
-          <Save className="w-3.5 h-3.5" />
-          <span>{saving ? "保存中..." : "保存配置"}</span>
-        </button>
+        <h1 className="text-lg font-semibold text-desk-text">{t("settings.title")}</h1>
+        <div className="flex items-center gap-2.5">
+          <label className="flex items-center gap-2 text-xs text-desk-muted">
+            <span>{t("settings.language")}</span>
+            <select
+              value={draft.language}
+              onChange={(e) => {
+                const next = { ...draft, language: e.target.value };
+                setDraft(next);
+                onSave(next).catch(() => {});
+              }}
+              className="bg-desk-bg border border-desk-border px-2 py-1 text-xs text-desk-text"
+            >
+              <option value="zh-CN">简体中文</option>
+              <option value="en-US">English</option>
+            </select>
+          </label>
+          <button
+            onClick={handleSave}
+            disabled={saving}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs bg-desk-accent hover:bg-desk-accentHover text-white font-medium border border-desk-accent"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{saving ? t("common.saving") : t("common.save")}</span>
+          </button>
+        </div>
       </div>
 
       {/* Tabs */}

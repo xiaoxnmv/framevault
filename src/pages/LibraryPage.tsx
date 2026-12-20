@@ -1,5 +1,6 @@
 import { Bookmark, Film, FolderOpen, Mic, Trash2 } from "lucide-react";
 import { api, formatBytes, formatDuration } from "../api/client";
+import { useI18n } from "../i18n";
 import type { ClipMetadata } from "../types/ipc";
 
 interface LibraryPageProps {
@@ -17,6 +18,7 @@ export function LibraryPage({
   onDeleteClip,
   onRevealClip,
 }: LibraryPageProps) {
+  const { t } = useI18n();
   const filtered = gameFilter
     ? clips.filter((c) => c.game_name === gameFilter)
     : clips;
@@ -26,10 +28,10 @@ export function LibraryPage({
       <div className="flex items-center justify-between border-b border-desk-border pb-3">
         <div>
           <h1 className="text-lg font-semibold text-desk-text">
-            {gameFilter ? gameFilter : "全部录像"}
+            {gameFilter ? gameFilter : t("nav.allClips")}
           </h1>
           <p className="text-xs text-desk-dim mt-0.5 font-mono">
-            共 {filtered.length} 个片段
+            {t("lib.count", { n: filtered.length })}
           </p>
         </div>
       </div>
@@ -39,12 +41,10 @@ export function LibraryPage({
           <Film className="w-8 h-8 mx-auto text-desk-dim" />
           <p className="text-sm text-desk-muted">
             {gameFilter
-              ? `「${gameFilter}」暂无录像`
-              : "录像库暂时为空"}
+              ? t("lib.emptyGame", { game: gameFilter })
+              : t("lib.empty")}
           </p>
-          <p className="text-xs text-desk-dim">
-            保存即时回放或停止手动录制后，片段与独立音轨会自动归档显示在这里。
-          </p>
+          <p className="text-xs text-desk-dim">{t("lib.emptyHint")}</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -90,17 +90,18 @@ export function LibraryPage({
                   <div className="flex items-center gap-2 mt-2 flex-wrap">
                     {!clip.has_embedded_audio && (
                       <span className="text-[10px] px-1.5 py-0.5 border border-desk-border text-desk-muted">
-                        纯画面无内嵌音
+                        {t("lib.noEmbeddedAudio")}
                       </span>
                     )}
                     {clip.separate_audio_tracks.length > 0 && (
                       <span className="text-[10px] px-1.5 py-0.5 border border-desk-accent text-desk-accent">
-                        独立音轨 ×{clip.separate_audio_tracks.length}
+                        {t("lib.sepTracks", { n: clip.separate_audio_tracks.length })}
                       </span>
                     )}
                     {clip.has_mic_track && (
                       <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 border border-desk-border text-desk-muted">
-                        <Mic className="w-2.5 h-2.5" />含麦
+                        <Mic className="w-2.5 h-2.5" />
+                        {t("lib.hasMic")}
                       </span>
                     )}
                     {clip.bookmark_count > 0 && (

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api/client";
 import { Sidebar, type NavTarget } from "./components/Sidebar";
+import { I18nProvider, normalizeLocale } from "./i18n";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { PreviewPage } from "./pages/PreviewPage";
@@ -65,6 +66,7 @@ export function App() {
   };
 
   return (
+    <I18nProvider locale={normalizeLocale(config.language)}>
     <div className="flex h-screen bg-desk-bg text-desk-text overflow-hidden">
       <Sidebar
         nav={nav}
@@ -123,6 +125,7 @@ export function App() {
         )}
       </main>
     </div>
+    </I18nProvider>
   );
 }
 

@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, formatBytes, formatDuration } from "../api/client";
+import { useI18n } from "../i18n";
 import type { Bookmark, ClipMetadata } from "../types/ipc";
 
 interface PreviewPageProps {
@@ -16,6 +17,7 @@ interface PreviewPageProps {
 }
 
 export function PreviewPage({ clip, onBack, onReveal }: PreviewPageProps) {
+  const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
   const micAudioRef = useRef<HTMLAudioElement>(null);
   const gameAudioRef = useRef<HTMLAudioElement>(null);
@@ -90,7 +92,7 @@ export function PreviewPage({ clip, onBack, onReveal }: PreviewPageProps) {
             className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs bg-desk-panel hover:bg-desk-raised border border-desk-border text-desk-text shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>返回</span>
+            <span>{t("common.back")}</span>
           </button>
           <div className="min-w-0">
             <h1 className="text-base font-semibold text-desk-text truncate">
@@ -124,7 +126,7 @@ export function PreviewPage({ clip, onBack, onReveal }: PreviewPageProps) {
               ) : (
                 <MicOff className="w-3.5 h-3.5 text-desk-warn" />
               )}
-              <span>{micEnabled ? "麦克风声音：开" : "麦克风声音：关"}</span>
+              <span>{micEnabled ? t("preview.micOn") : t("preview.micOff")}</span>
             </button>
           )}
 
@@ -133,7 +135,7 @@ export function PreviewPage({ clip, onBack, onReveal }: PreviewPageProps) {
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs bg-desk-panel hover:bg-desk-raised border border-desk-border text-desk-text"
           >
             <FolderOpen className="w-3.5 h-3.5" />
-            <span>打开文件位置</span>
+            <span>{t("common.revealFile")}</span>
           </button>
         </div>
       </div>
@@ -166,7 +168,7 @@ export function PreviewPage({ clip, onBack, onReveal }: PreviewPageProps) {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <div className="bg-desk-panel border border-desk-border p-4 space-y-2">
           <div className="text-[11px] uppercase tracking-wider text-desk-dim">
-            伴生音轨与文件
+            {t("preview.tracks")}
           </div>
           <div className="text-xs font-mono space-y-1.5 text-desk-muted">
             <div className="flex justify-between gap-2">
@@ -192,10 +194,10 @@ export function PreviewPage({ clip, onBack, onReveal }: PreviewPageProps) {
         <div className="bg-desk-panel border border-desk-border p-4 space-y-2">
           <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-desk-dim">
             <BookmarkIcon className="w-3 h-3" />
-            <span>高光书签 ({bookmarks.length})</span>
+            <span>{t("preview.bookmarks", { n: bookmarks.length })}</span>
           </div>
           {bookmarks.length === 0 ? (
-            <p className="text-xs text-desk-dim">该片段暂无书签标记</p>
+            <p className="text-xs text-desk-dim">{t("preview.noBookmarks")}</p>
           ) : (
             <div className="space-y-1">
               {bookmarks.map((bm) => (
