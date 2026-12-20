@@ -195,6 +195,7 @@ export interface RuntimeSnapshot {
   effective: EffectiveSessionConfig;
   mic_muted: boolean;
   buffer: RingBufferStats;
+  recording_elapsed_ms: number;
   last_screenshot_path: string | null;
   last_saved_clip: ClipMetadata | null;
   status_message: string;

@@ -6,11 +6,13 @@ use crate::config::{enumerate_drives, is_system_drive_path, save_config, AppConf
 use crate::game_detector::{
     enumerate_running_windows, resolve_app_file, ResolvedAppFile, RunningWindowInfo,
 };
+use crate::hotkeys::register_hotkeys;
 use crate::library::{delete_clip_bundle, load_clip_bookmarks, open_in_explorer, scan_clips};
 use crate::refresh_tray_menu;
 use crate::window_manager::destroy_main_window;
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
+use tauri_plugin_autostart::ManagerExt;
 
 #[tauri::command]
 pub fn get_config(state: State<'_, AppState>) -> AppConfig {
@@ -32,6 +34,13 @@ pub fn update_config(
         config.replay.disk_spill_enabled,
     );
     *state.config.lock() = config.clone();
+    register_hotkeys(&app, &config.hotkeys);
+    let autolaunch = app.autolaunch();
+    if config.automation.autostart {
+        let _ = autolaunch.enable();
+    } else {
+        let _ = autolaunch.disable();
+    }
     refresh_tray_menu(&app);
     *state.status_message.lock() = if is_system_drive_path(&config.storage.output_dir)
         || is_system_drive_path(&config.storage.cache_dir)
@@ -78,15 +87,13 @@ pub fn toggle_recording(app: AppHandle, state: State<'_, AppState>) -> RuntimeSn
 }
 
 #[tauri::command]
+pub fn save_replay(state: State<'_, AppState>) -> Result<ClipMetadata, String> {
+    state.save_replay()
+}
+
+#[tauri::command]
 pub fn toggle_mic_mute(app: AppHandle, state: State<'_, AppState>) -> RuntimeSnapshot {
-    let mut muted = state.mic_muted.lock();
-    *muted = !*muted;
-    *state.status_message.lock() = if *muted {
-        "麦克风已静音".to_string()
-    } else {
-        "麦克风已开启".to_string()
-    };
-    drop(muted);
+    state.toggle_mic_mute();
     refresh_tray_menu(&app);
     state.snapshot()
 }

@@ -3,6 +3,7 @@ pub mod capture;
 pub mod commands;
 pub mod config;
 pub mod game_detector;
+pub mod hotkeys;
 pub mod library;
 pub mod window_manager;
 
@@ -15,7 +16,7 @@ use window_manager::{destroy_main_window, open_or_focus_main_window};
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let state = app.state::<AppState>();
     let mode = *state.mode.lock();
-    let mic_muted = *state.mic_muted.lock();
+    let mic_muted = state.mic_muted.load(std::sync::atomic::Ordering::Relaxed);
     let is_en = state.config.lock().language == "en-US";
 
     let replay_on = matches!(mode, SessionMode::ReplayActive | SessionMode::ReplayAndRecording);
@@ -24,6 +25,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let (
         open_txt,
         replay_txt,
+        save_replay_txt,
         record_txt,
         shot_txt,
         bm_txt,
@@ -34,6 +36,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         (
             "Open Console",
             if replay_on { "Pause Instant Replay" } else { "Start Instant Replay" },
+            "Save Replay Now",
             if record_on { "Stop Recording Now" } else { "Start Recording" },
             "Screenshot Now",
             "Add Bookmark",
@@ -45,6 +48,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         (
             "打开控制台",
             if replay_on { "暂停即时回放" } else { "开启即时回放" },
+            "保存当前回放",
             if record_on { "立即停止录制" } else { "开始录制" },
             "立即截图",
             "高光打点",
@@ -56,6 +60,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     let open_item = MenuItem::with_id(app, "open", open_txt, true, None::<&str>)?;
     let toggle_replay = MenuItem::with_id(app, "toggle_replay", replay_txt, true, None::<&str>)?;
+    let save_replay_item = MenuItem::with_id(app, "save_replay", save_replay_txt, replay_on, None::<&str>)?;
     let toggle_record = MenuItem::with_id(app, "toggle_record", record_txt, true, None::<&str>)?;
     let screenshot = MenuItem::with_id(app, "screenshot", shot_txt, true, None::<&str>)?;
     let bookmark = MenuItem::with_id(app, "bookmark", bm_txt, true, None::<&str>)?;
@@ -71,6 +76,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &open_item,
             &sep1,
             &toggle_replay,
+            &save_replay_item,
             &toggle_record,
             &screenshot,
             &bookmark,
@@ -104,6 +110,12 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 app.state::<AppState>().toggle_replay();
                 refresh_tray_menu(app);
             }
+            "save_replay" => {
+                let state = app.state::<AppState>();
+                if let Err(err) = state.save_replay() {
+                    *state.status_message.lock() = err;
+                }
+            }
             "toggle_record" => {
                 app.state::<AppState>().toggle_recording();
                 refresh_tray_menu(app);
@@ -121,15 +133,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 app.state::<AppState>().add_bookmark(None);
             }
             "toggle_mic" => {
-                let state = app.state::<AppState>();
-                let mut muted = state.mic_muted.lock();
-                *muted = !*muted;
-                *state.status_message.lock() = if *muted {
-                    "麦克风已静音".to_string()
-                } else {
-                    "麦克风已开启".to_string()
-                };
-                drop(muted);
+                app.state::<AppState>().toggle_mic_mute();
                 refresh_tray_menu(app);
             }
             "open_folder" => {
@@ -182,6 +186,35 @@ pub fn run() {
         .manage(state)
         .setup(move |app| {
             setup_tray(app.handle())?;
+            let hk = app.state::<AppState>().config.lock().hotkeys.clone();
+            hotkeys::register_hotkeys(app.handle(), &hk);
+
+            // Lightweight foreground game detector loop (1.5s interval)
+            let detector_handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("game-detector".into())
+                .spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    let windows = game_detector::enumerate_running_windows();
+                    let Some(fg) = windows.into_iter().find(|w| w.is_foreground) else {
+                        continue;
+                    };
+                    let state = detector_handle.state::<AppState>();
+                    let cfg = state.config.lock().clone();
+                    let matched = cfg.automation.game_rules.iter().find(|r| {
+                        r.enabled && r.exe_name.eq_ignore_ascii_case(&fg.exe_name)
+                    });
+                    if let Some(rule) = matched {
+                        *state.active_game_name.lock() = rule.display_name.clone();
+                        *state.active_exe_name.lock() = Some(rule.exe_name.clone());
+                    } else if cfg.automation.auto_detect_fullscreen_games && fg.is_fullscreen_like {
+                        let name = fg.exe_name.trim_end_matches(".exe").to_string();
+                        *state.active_game_name.lock() = name;
+                        *state.active_exe_name.lock() = Some(fg.exe_name.clone());
+                    }
+                })
+                .ok();
+
             if !silent_arg {
                 let _ = open_or_focus_main_window(app.handle());
             }
@@ -210,6 +243,7 @@ pub fn run() {
             commands::get_running_windows,
             commands::resolve_app_shortcut,
             commands::toggle_replay,
+            commands::save_replay,
             commands::toggle_recording,
             commands::toggle_mic_mute,
             commands::take_screenshot,

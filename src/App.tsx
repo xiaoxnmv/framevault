@@ -105,7 +105,15 @@ export function App() {
             config={config}
             snapshot={snapshot}
             onToggleReplay={async () => setSnapshot(await api.toggleReplay())}
-            onToggleRecord={async () => setSnapshot(await api.toggleRecording())}
+            onSaveReplay={async () => {
+              await api.saveReplay().catch(() => {});
+              setSnapshot(await api.getSnapshot());
+              setClips(await api.listClips());
+            }}
+            onToggleRecord={async () => {
+              setSnapshot(await api.toggleRecording());
+              setClips(await api.listClips());
+            }}
             onToggleMicMute={async () => setSnapshot(await api.toggleMicMute())}
             onScreenshot={async () => {
               await api.takeScreenshot();

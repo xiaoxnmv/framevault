@@ -1,7 +1,9 @@
 pub mod encoder;
 pub mod monitor;
 pub mod muxer;
+pub mod recorder;
 pub mod ring_buffer;
+pub mod wasapi;
 
 use chrono::Local;
 use std::fs;

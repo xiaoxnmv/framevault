@@ -18,6 +18,7 @@ export const api = {
   resolveAppShortcut: (path: string) =>
     invoke<ResolvedAppFile>("resolve_app_shortcut", { path }),
   toggleReplay: () => invoke<RuntimeSnapshot>("toggle_replay"),
+  saveReplay: () => invoke<ClipMetadata>("save_replay"),
   toggleRecording: () => invoke<RuntimeSnapshot>("toggle_recording"),
   toggleMicMute: () => invoke<RuntimeSnapshot>("toggle_mic_mute"),
   takeScreenshot: () => invoke<string>("take_screenshot"),

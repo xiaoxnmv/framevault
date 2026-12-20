@@ -16,6 +16,7 @@ interface DashboardPageProps {
   config: AppConfig;
   snapshot: RuntimeSnapshot;
   onToggleReplay: () => void;
+  onSaveReplay: () => void;
   onToggleRecord: () => void;
   onToggleMicMute: () => void;
   onScreenshot: () => void;
@@ -28,6 +29,7 @@ export function DashboardPage({
   config,
   snapshot,
   onToggleReplay,
+  onSaveReplay,
   onToggleRecord,
   onToggleMicMute,
   onScreenshot,
@@ -68,7 +70,7 @@ export function DashboardPage({
       </div>
 
       {/* Primary controls */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5">
         <button
           onClick={onToggleReplay}
           className={`flex flex-col items-start p-3.5 border text-left ${
@@ -91,7 +93,19 @@ export function DashboardPage({
           </div>
           <span className="text-sm font-medium">{t("dash.instantReplay")}</span>
           <span className="text-[11px] font-mono text-desk-dim mt-0.5">
-            {config.hotkeys.save_replay} 保存
+            {formatDuration(snapshot.buffer.buffered_duration_ms)}
+          </span>
+        </button>
+
+        <button
+          onClick={onSaveReplay}
+          disabled={!replayOn}
+          className="flex flex-col items-start p-3.5 border bg-desk-panel border-desk-border hover:border-desk-accent text-desk-text disabled:opacity-40 text-left"
+        >
+          <Disc3 className="w-4 h-4 mb-2 text-desk-accent" />
+          <span className="text-sm font-medium">{t("dash.saveReplay")}</span>
+          <span className="text-[11px] font-mono text-desk-dim mt-0.5">
+            {config.hotkeys.save_replay}
           </span>
         </button>
 
@@ -116,7 +130,9 @@ export function DashboardPage({
                   : "border-desk-border text-desk-dim"
               }`}
             >
-              {recordOn ? t("common.recording") : t("common.standby")}
+              {recordOn
+                ? formatDuration(snapshot.recording_elapsed_ms)
+                : t("common.standby")}
             </span>
           </div>
           <span className="text-sm font-medium">{t("dash.manualRecord")}</span>
