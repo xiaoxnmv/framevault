@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -418,9 +418,7 @@ pub fn load_config() -> AppConfig {
             return cfg;
         }
     }
-    let cfg = AppConfig::default();
-    let _ = save_config(&cfg);
-    cfg
+    AppConfig::default()
 }
 
 pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
@@ -460,15 +458,17 @@ pub fn pick_default_data_root() -> PathBuf {
 #[cfg(windows)]
 pub fn enumerate_drives() -> Vec<DriveInfo> {
     use windows::core::PCWSTR;
-    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetLogicalDrives};
 
+    let mask = unsafe { GetLogicalDrives() };
     let mut result = Vec::new();
-    for ch in b'A'..=b'Z' {
-        let letter = format!("{}:", ch as char);
-        let root = format!("{letter}\\");
-        if !Path::new(&root).exists() {
+    for idx in 0..26u32 {
+        if (mask & (1u32 << idx)) == 0 {
             continue;
         }
+        let ch = (b'A' + idx as u8) as char;
+        let letter = format!("{ch}:");
+        let root = format!("{letter}\\");
         let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
         let mut free_avail = 0u64;
         let mut total_bytes = 0u64;
@@ -487,7 +487,7 @@ pub fn enumerate_drives() -> Vec<DriveInfo> {
                 letter,
                 free_gb: ((free_avail as f64 / (1024.0 * 1024.0 * 1024.0)) * 10.0).round() / 10.0,
                 total_gb: ((total_bytes as f64 / (1024.0 * 1024.0 * 1024.0)) * 10.0).round() / 10.0,
-                is_system_drive: ch.eq_ignore_ascii_case(&b'C'),
+                is_system_drive: ch.eq_ignore_ascii_case(&'C'),
             });
         }
     }

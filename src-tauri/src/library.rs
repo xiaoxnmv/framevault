@@ -52,7 +52,17 @@ pub fn delete_clip_bundle(output_dir: &str, clip_id: &str) -> Result<(), String>
     };
     let video_path = PathBuf::from(&target.video_path);
     if let Some(parent) = video_path.parent() {
-        fs::remove_dir_all(parent).map_err(|e| format!("删除录像目录失败: {e}"))?;
+        let root_canon = fs::canonicalize(output_dir)
+            .map_err(|e| format!("无法解析输出目录: {e}"))?;
+        let parent_canon = fs::canonicalize(parent)
+            .map_err(|e| format!("无法解析录像目录: {e}"))?;
+        if !parent_canon.starts_with(&root_canon) || parent_canon == root_canon {
+            return Err("拒绝删除输出目录之外或根目录本身的路径".to_string());
+        }
+        if !parent_canon.join("clip_meta.json").is_file() {
+            return Err("目标目录缺少 clip_meta.json，已取消删除".to_string());
+        }
+        fs::remove_dir_all(&parent_canon).map_err(|e| format!("删除录像目录失败: {e}"))?;
     }
     Ok(())
 }
