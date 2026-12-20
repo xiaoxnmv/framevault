@@ -196,6 +196,7 @@ impl ActiveRecording {
         mic_muted: Arc<AtomicBool>,
         ptt_active: Arc<AtomicBool>,
         monitor_index: usize,
+        window_title: Option<String>,
     ) -> Result<Self, String> {
         let (w, h) = effective.video.resolution.dimensions();
         let fps = effective.video.fps.clamp(30, 120);
@@ -205,10 +206,35 @@ impl ActiveRecording {
         let raw_video_path = clip_dir.join(format!("clip_raw.{ext}"));
         let encoder = pick_video_encoder(effective.video.codec, caps);
 
-        // Try DXGI Desktop Duplication (ddagrab) on the exact selected monitor first, fallback to gdigrab.
-        let child = spawn_video_capture(&raw_video_path, &effective.video, encoder, monitor_index)
-            .or_else(|_| spawn_gdigrab_fallback(&raw_video_path, &effective.video, encoder))
-            .map_err(|e| format!("启动视频捕获失败: {e}"))?;
+        // If Window capture target is selected and we have a concrete window title, try gdigrab on that window first.
+        let mut child_opt = None;
+        if effective.capture_target == crate::config::CaptureTargetKind::Window {
+            if let Some(ref title) = window_title {
+                let trimmed = title.trim();
+                if !trimmed.is_empty() {
+                    if let Ok(mut c) = spawn_gdigrab_fallback(
+                        &raw_video_path,
+                        &effective.video,
+                        encoder,
+                        &format!("title={trimmed}"),
+                    ) {
+                        std::thread::sleep(Duration::from_millis(120));
+                        if matches!(c.try_wait(), Ok(None)) {
+                            child_opt = Some(c);
+                        } else {
+                            let _ = c.kill();
+                        }
+                    }
+                }
+            }
+        }
+        // Otherwise use DXGI Desktop Duplication (ddagrab) on the exact selected monitor, fallback to gdigrab desktop.
+        let child = match child_opt {
+            Some(c) => c,
+            None => spawn_video_capture(&raw_video_path, &effective.video, encoder, monitor_index)
+                .or_else(|_| spawn_gdigrab_fallback(&raw_video_path, &effective.video, encoder, "desktop"))
+                .map_err(|e| format!("启动视频捕获失败: {e}"))?,
+        };
 
         let want_sys = effective.audio.game.is_enabled() || effective.audio.system.is_enabled();
         let want_mic = effective.audio.mic.is_enabled() && effective.audio.mic_mode != MicMode::Muted;
@@ -511,6 +537,7 @@ fn spawn_gdigrab_fallback(
     out_path: &Path,
     video: &crate::config::VideoConfig,
     encoder: &str,
+    input_spec: &str,
 ) -> Result<Child, String> {
     let (width, height) = video.resolution.dimensions();
     let fps = video.fps.clamp(30, 120);
@@ -528,9 +555,9 @@ fn spawn_gdigrab_fallback(
         "-framerate",
         &fps.to_string(),
         "-i",
-        "desktop",
+        input_spec,
         "-vf",
-        &format!("scale={width}:{height},format=yuv420p"),
+        &format!("scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p"),
         "-c:v",
         encoder,
     ]);
@@ -638,6 +665,7 @@ impl ActiveReplayBuffer {
         caps: &EncoderCapabilities,
         monitor_index: usize,
         ptt_active: Arc<AtomicBool>,
+        window_title: Option<String>,
     ) -> Result<Self, String> {
         let session_dir = Path::new(cache_dir).join("replay_live");
         let _ = fs::remove_dir_all(&session_dir);
@@ -650,39 +678,93 @@ impl ActiveReplayBuffer {
         let segment_secs = 2u32;
         let seg_pattern = session_dir.join("seg_%06d.ts");
 
-        let filter = format!(
-            "ddagrab=output_idx={monitor_index}:framerate={fps}:draw_mouse={draw_mouse},hwdownload,format=bgra,scale={width}:{height}:flags=fast_bilinear,format=yuv420p",
-            width = w,
-            height = h
-        );
+        let mut video_child_opt = None;
+        if effective.capture_target == crate::config::CaptureTargetKind::Window {
+            if let Some(ref title) = window_title {
+                let trimmed = title.trim();
+                if !trimmed.is_empty() {
+                    let mut win_cmd = ffmpeg_cmd();
+                    win_cmd.args([
+                        "-y",
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "gdigrab",
+                        "-draw_mouse",
+                        &draw_mouse.to_string(),
+                        "-framerate",
+                        &fps.to_string(),
+                        "-i",
+                        &format!("title={trimmed}"),
+                        "-vf",
+                        &format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p"),
+                        "-c:v",
+                        encoder,
+                    ]);
+                    append_encoder_rate_args(&mut win_cmd, &effective.video, encoder);
+                    win_cmd
+                        .args([
+                            "-g",
+                            &format!("{}", fps * segment_secs),
+                            "-f",
+                            "segment",
+                            "-segment_time",
+                            &segment_secs.to_string(),
+                            "-reset_timestamps",
+                            "1",
+                        ])
+                        .arg(&seg_pattern);
+                    if let Ok(mut c) = win_cmd.spawn() {
+                        std::thread::sleep(Duration::from_millis(120));
+                        if matches!(c.try_wait(), Ok(None)) {
+                            video_child_opt = Some(c);
+                        } else {
+                            let _ = c.kill();
+                        }
+                    }
+                }
+            }
+        }
 
-        let mut cmd = ffmpeg_cmd();
-        cmd.args([
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            &filter,
-            "-c:v",
-            encoder,
-        ]);
-        append_encoder_rate_args(&mut cmd, &effective.video, encoder);
-        cmd.args([
-            "-g",
-            &format!("{}", fps * segment_secs),
-            "-f",
-            "segment",
-            "-segment_time",
-            &segment_secs.to_string(),
-            "-reset_timestamps",
-            "1",
-        ])
-        .arg(&seg_pattern);
+        let video_child = match video_child_opt {
+            Some(c) => c,
+            None => {
+                let filter = format!(
+                    "ddagrab=output_idx={monitor_index}:framerate={fps}:draw_mouse={draw_mouse},hwdownload,format=bgra,scale={width}:{height}:flags=fast_bilinear,format=yuv420p",
+                    width = w,
+                    height = h
+                );
 
-        let video_child = cmd.spawn().map_err(|e| format!("启动即时回放失败: {e}"))?;
+                let mut cmd = ffmpeg_cmd();
+                cmd.args([
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &filter,
+                    "-c:v",
+                    encoder,
+                ]);
+                append_encoder_rate_args(&mut cmd, &effective.video, encoder);
+                cmd.args([
+                    "-g",
+                    &format!("{}", fps * segment_secs),
+                    "-f",
+                    "segment",
+                    "-segment_time",
+                    &segment_secs.to_string(),
+                    "-reset_timestamps",
+                    "1",
+                ])
+                .arg(&seg_pattern);
+
+                cmd.spawn().map_err(|e| format!("启动即时回放失败: {e}"))?
+            }
+        };
 
         let want_sys = effective.audio.game.is_enabled() || effective.audio.system.is_enabled();
         let want_mic = effective.audio.mic.is_enabled() && effective.audio.mic_mode != MicMode::Muted;
@@ -1254,6 +1336,7 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
             0,
+            None,
         )
         .expect("start recording");
 
@@ -1307,6 +1390,7 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
             0,
+            None,
         )
         .expect("start recording");
 

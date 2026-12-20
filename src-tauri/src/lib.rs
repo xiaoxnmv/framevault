@@ -291,6 +291,7 @@ pub fn run() {
                 .name("game-detector".into())
                 .spawn(move || {
                     let mut auto_recorded_rule_id: Option<String> = None;
+                    let mut last_replay_key: Option<String> = None;
                     loop {
                         std::thread::sleep(std::time::Duration::from_millis(1500));
                         let windows = game_detector::enumerate_running_windows();
@@ -308,8 +309,17 @@ pub fn run() {
                         };
 
                         if let Some(rule) = matched {
+                            let switched_game = state
+                                .active_exe_name
+                                .lock()
+                                .as_deref()
+                                .map(|e| !e.eq_ignore_ascii_case(&rule.exe_name))
+                                .unwrap_or(true);
+
                             *state.active_game_name.lock() = rule.display_name.clone();
                             *state.active_exe_name.lock() = Some(rule.exe_name.clone());
+                            *state.active_window_title.lock() = Some(fg.title.clone());
+                            *state.active_monitor_override.lock() = fg.monitor_device_name.clone();
                             state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
 
                             let want_replay = matches!(
@@ -321,9 +331,24 @@ pub fn run() {
                                 config::GameRuleAction::Record | config::GameRuleAction::Both
                             );
 
-                            if want_replay && state.active_replay.lock().is_none() {
-                                state.toggle_replay();
-                                refresh_tray_menu(&detector_handle);
+                            let replay_key = format!(
+                                "{}@{}",
+                                rule.exe_name,
+                                fg.monitor_device_name.as_deref().unwrap_or("primary")
+                            );
+
+                            if want_replay {
+                                if state.active_replay.lock().is_none() {
+                                    state.toggle_replay();
+                                    last_replay_key = Some(replay_key);
+                                    refresh_tray_menu(&detector_handle);
+                                } else if switched_game || last_replay_key.as_deref() != Some(&replay_key) {
+                                    // Restart Instant Replay cleanly onto the game's monitor & profile!
+                                    state.toggle_replay();
+                                    state.toggle_replay();
+                                    last_replay_key = Some(replay_key);
+                                    refresh_tray_menu(&detector_handle);
+                                }
                             }
                             if want_record && state.active_recording.lock().is_none() {
                                 auto_recorded_rule_id = Some(rule.id.clone());
@@ -332,12 +357,36 @@ pub fn run() {
                             }
                         } else if cfg.automation.auto_detect_fullscreen_games && fg.is_fullscreen_like {
                             let name = fg.exe_name.trim_end_matches(".exe").to_string();
+                            let switched_game = state
+                                .active_exe_name
+                                .lock()
+                                .as_deref()
+                                .map(|e| !e.eq_ignore_ascii_case(&fg.exe_name))
+                                .unwrap_or(true);
+
                             *state.active_game_name.lock() = name;
                             *state.active_exe_name.lock() = Some(fg.exe_name.clone());
+                            *state.active_window_title.lock() = Some(fg.title.clone());
+                            *state.active_monitor_override.lock() = fg.monitor_device_name.clone();
                             state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
-                            if cfg.replay.enabled && state.active_replay.lock().is_none() {
-                                state.toggle_replay();
-                                refresh_tray_menu(&detector_handle);
+
+                            let replay_key = format!(
+                                "{}@{}",
+                                fg.exe_name,
+                                fg.monitor_device_name.as_deref().unwrap_or("primary")
+                            );
+                            if cfg.replay.enabled {
+                                if state.active_replay.lock().is_none() {
+                                    state.toggle_replay();
+                                    last_replay_key = Some(replay_key);
+                                    refresh_tray_menu(&detector_handle);
+                                } else if switched_game || last_replay_key.as_deref() != Some(&replay_key) {
+                                    // Restart Instant Replay onto the fullscreen game's exact monitor!
+                                    state.toggle_replay();
+                                    state.toggle_replay();
+                                    last_replay_key = Some(replay_key);
+                                    refresh_tray_menu(&detector_handle);
+                                }
                             }
                         } else {
                             // If a previous auto-started game recording is active and user left the game, stop it cleanly.
@@ -345,6 +394,11 @@ pub fn run() {
                                 auto_recorded_rule_id = None;
                                 state.toggle_recording();
                                 refresh_tray_menu(&detector_handle);
+                            }
+                            *state.active_window_title.lock() = None;
+                            *state.active_monitor_override.lock() = None;
+                            if last_replay_key.is_some() && cfg.replay.enabled {
+                                last_replay_key = None;
                             }
                             if cfg.automation.privacy_pause_on_desktop {
                                 state.privacy_paused.store(true, std::sync::atomic::Ordering::Relaxed);

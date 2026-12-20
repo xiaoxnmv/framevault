@@ -49,6 +49,8 @@ pub struct AppState {
     pub privacy_paused: Arc<AtomicBool>,
     pub active_game_name: Mutex<String>,
     pub active_exe_name: Mutex<Option<String>>,
+    pub active_window_title: Mutex<Option<String>>,
+    pub active_monitor_override: Mutex<Option<String>>,
     pub last_screenshot_path: Mutex<Option<String>>,
     pub last_saved_clip: Mutex<Option<ClipMetadata>>,
     pub status_message: Mutex<String>,
@@ -79,6 +81,8 @@ impl AppState {
             privacy_paused: Arc::new(AtomicBool::new(false)),
             active_game_name: Mutex::new("桌面".to_string()),
             active_exe_name: Mutex::new(None),
+            active_window_title: Mutex::new(None),
+            active_monitor_override: Mutex::new(None),
             last_screenshot_path: Mutex::new(None),
             last_saved_clip: Mutex::new(None),
             status_message: Mutex::new("就绪（后台销毁 WebView2 可保持极低内存占用）".to_string()),
@@ -209,7 +213,13 @@ impl AppState {
             let game_name = self.active_game_name.lock().clone();
             let exe_name = self.active_exe_name.lock().clone();
             let effective = cfg.resolve_effective_config(exe_name.as_deref(), None);
-            let mon_idx = self.resolve_monitor_index(&effective.video.target_monitor_id);
+            let mon_id = self
+                .active_monitor_override
+                .lock()
+                .clone()
+                .unwrap_or_else(|| effective.video.target_monitor_id.clone());
+            let mon_idx = self.resolve_monitor_index(&mon_id);
+            let window_title = self.active_window_title.lock().clone();
             match ActiveReplayBuffer::start(
                 &cfg.storage.cache_dir,
                 cfg.replay.duration_seconds,
@@ -219,6 +229,7 @@ impl AppState {
                 &self.encoder_caps,
                 mon_idx,
                 Arc::clone(&self.ptt_active),
+                window_title,
             ) {
                 Ok(replay) => {
                     *self.active_replay.lock() = Some(replay);
@@ -280,7 +291,13 @@ impl AppState {
             let game_name = self.active_game_name.lock().clone();
             let exe_name = self.active_exe_name.lock().clone();
             let effective = cfg.resolve_effective_config(exe_name.as_deref(), None);
-            let mon_idx = self.resolve_monitor_index(&effective.video.target_monitor_id);
+            let mon_id = self
+                .active_monitor_override
+                .lock()
+                .clone()
+                .unwrap_or_else(|| effective.video.target_monitor_id.clone());
+            let mon_idx = self.resolve_monitor_index(&mon_id);
+            let window_title = self.active_window_title.lock().clone();
             match ActiveRecording::start(
                 &cfg.storage.output_dir,
                 &cfg.storage.naming_template,
@@ -291,6 +308,7 @@ impl AppState {
                 Arc::clone(&self.mic_muted),
                 Arc::clone(&self.ptt_active),
                 mon_idx,
+                window_title,
             ) {
                 Ok(rec) => {
                     *self.status_message.lock() = format!(

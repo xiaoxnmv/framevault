@@ -7,6 +7,8 @@ pub struct RunningWindowInfo {
     pub title: String,
     pub is_foreground: bool,
     pub is_fullscreen_like: bool,
+    #[serde(default)]
+    pub monitor_device_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,6 +151,9 @@ fn process_exe_name(pid: u32) -> Option<String> {
 #[cfg(windows)]
 pub fn enumerate_running_windows() -> Vec<RunningWindowInfo> {
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextLengthW,
         GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN,
@@ -209,6 +214,21 @@ pub fn enumerate_running_windows() -> Vec<RunningWindowInfo> {
             false
         };
 
+        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut minfo = MONITORINFOEXW::default();
+        minfo.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        let monitor_device_name = if GetMonitorInfoW(hmon, &mut minfo.monitorInfo as *mut _ as *mut _).as_bool() {
+            let dlen = minfo
+                .szDevice
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(minfo.szDevice.len());
+            let s = String::from_utf16_lossy(&minfo.szDevice[..dlen]);
+            if s.is_empty() { None } else { Some(s) }
+        } else {
+            None
+        };
+
         ctx.seen_pids.insert(pid);
         ctx.list.push(RunningWindowInfo {
             pid,
@@ -216,6 +236,7 @@ pub fn enumerate_running_windows() -> Vec<RunningWindowInfo> {
             title,
             is_foreground: hwnd == ctx.fg,
             is_fullscreen_like,
+            monitor_device_name,
         });
         BOOL(1)
     }
