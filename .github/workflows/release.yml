@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Determine release channel
+        id: channel
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -match "-(alpha|beta|rc|test|t)") {
+            "is_prerelease=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "is_prerelease=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Build Tauri Windows app & bundle
+        run: npm run tauri build
+
+      - name: Collect build artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          Get-ChildItem -Path "src-tauri/target/release/bundle" -Recurse -File -Include *.exe,*.msi |
+            Copy-Item -Destination dist-release -Force
+          if (Test-Path "src-tauri/target/release/loveop-replay.exe") {
+            Copy-Item "src-tauri/target/release/loveop-replay.exe" -Destination "dist-release/FrameVault-${{ github.ref_name }}-windows-x64.exe" -Force
+          }
+
+      - name: Create or update GitHub Release automatically
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: FrameVault ${{ github.ref_name }}
+          prerelease: ${{ steps.channel.outputs.is_prerelease }}
+          generate_release_notes: true
+          body: |
+            > **AI 编写说明 / AI Disclosure**: This project is developed with AI assistance and freely distributed under the **MIT License**.
+          files: dist-release/*
