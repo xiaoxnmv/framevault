@@ -1,0 +1,219 @@
+import {
+  ArrowLeft,
+  Bookmark as BookmarkIcon,
+  FolderOpen,
+  Mic,
+  MicOff,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { api, formatBytes, formatDuration } from "../api/client";
+import type { Bookmark, ClipMetadata } from "../types/ipc";
+
+interface PreviewPageProps {
+  clip: ClipMetadata;
+  onBack: () => void;
+  onReveal: (path: string) => void;
+}
+
+export function PreviewPage({ clip, onBack, onReveal }: PreviewPageProps) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const micAudioRef = useRef<HTMLAudioElement>(null);
+  const gameAudioRef = useRef<HTMLAudioElement>(null);
+
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [micEnabled, setMicEnabled] = useState(true);
+
+  const separateMic = clip.separate_audio_tracks.find((t) => t.source === "mic");
+  const separateGame = clip.separate_audio_tracks.find(
+    (t) => t.source === "game" || t.source === "system"
+  );
+
+  useEffect(() => {
+    api.getClipBookmarks(clip.id).then(setBookmarks).catch(() => setBookmarks([]));
+  }, [clip.id]);
+
+  // Synchronize external separated audio tracks with the main video element
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const tracks = [micAudioRef.current, gameAudioRef.current].filter(
+      Boolean
+    ) as HTMLAudioElement[];
+
+    const syncTime = () => {
+      for (const a of tracks) {
+        if (Math.abs(a.currentTime - video.currentTime) > 0.08) {
+          a.currentTime = video.currentTime;
+        }
+      }
+    };
+    const onPlay = () => {
+      syncTime();
+      tracks.forEach((a) => a.play().catch(() => {}));
+    };
+    const onPause = () => tracks.forEach((a) => a.pause());
+    const onSeeked = () => syncTime();
+    const onRate = () => tracks.forEach((a) => (a.playbackRate = video.playbackRate));
+
+    video.addEventListener("play", onPlay);
+    video.addEventListener("pause", onPause);
+    video.addEventListener("seeked", onSeeked);
+    video.addEventListener("ratechange", onRate);
+    return () => {
+      video.removeEventListener("play", onPlay);
+      video.removeEventListener("pause", onPause);
+      video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("ratechange", onRate);
+    };
+  }, [clip.id, separateMic?.path, separateGame?.path]);
+
+  useEffect(() => {
+    if (micAudioRef.current) {
+      micAudioRef.current.muted = !micEnabled;
+    }
+  }, [micEnabled]);
+
+  const jumpTo = (ms: number) => {
+    if (videoRef.current) {
+      videoRef.current.currentTime = ms / 1000;
+      videoRef.current.play().catch(() => {});
+    }
+  };
+
+  return (
+    <div className="p-6 space-y-4 max-w-5xl">
+      <div className="flex items-center justify-between border-b border-desk-border pb-3 gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            onClick={onBack}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs bg-desk-panel hover:bg-desk-raised border border-desk-border text-desk-text shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>返回</span>
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-base font-semibold text-desk-text truncate">
+              {clip.game_name}
+            </h1>
+            <p className="text-[11px] font-mono text-desk-dim">
+              {clip.width}×{clip.height} · {clip.fps}fps ·{" "}
+              {clip.codec.toUpperCase()} · {formatBytes(clip.size_bytes)}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Conditional microphone toggle: ONLY shown when this clip actually recorded a mic track */}
+          {clip.has_mic_track && (
+            <button
+              onClick={() => setMicEnabled((v) => !v)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs border ${
+                micEnabled
+                  ? "bg-desk-raised border-desk-ok text-desk-text"
+                  : "bg-desk-panel border-desk-warn text-desk-warn"
+              }`}
+              title={
+                separateMic
+                  ? "独立麦克风音轨：切换预览静音"
+                  : "该录像麦克风为内嵌音轨"
+              }
+            >
+              {micEnabled ? (
+                <Mic className="w-3.5 h-3.5 text-desk-ok" />
+              ) : (
+                <MicOff className="w-3.5 h-3.5 text-desk-warn" />
+              )}
+              <span>{micEnabled ? "麦克风声音：开" : "麦克风声音：关"}</span>
+            </button>
+          )}
+
+          <button
+            onClick={() => onReveal(clip.video_path)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs bg-desk-panel hover:bg-desk-raised border border-desk-border text-desk-text"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>打开文件位置</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Player */}
+      <div className="bg-black border border-desk-border aspect-video flex items-center justify-center">
+        <video
+          ref={videoRef}
+          src={api.toAssetUrl(clip.video_path)}
+          controls
+          className="w-full h-full object-contain"
+        />
+        {separateMic && (
+          <audio
+            ref={micAudioRef}
+            src={api.toAssetUrl(separateMic.path)}
+            preload="auto"
+          />
+        )}
+        {separateGame && (
+          <audio
+            ref={gameAudioRef}
+            src={api.toAssetUrl(separateGame.path)}
+            preload="auto"
+          />
+        )}
+      </div>
+
+      {/* Track list + bookmarks */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="bg-desk-panel border border-desk-border p-4 space-y-2">
+          <div className="text-[11px] uppercase tracking-wider text-desk-dim">
+            伴生音轨与文件
+          </div>
+          <div className="text-xs font-mono space-y-1.5 text-desk-muted">
+            <div className="flex justify-between gap-2">
+              <span className="truncate">{clip.video_path}</span>
+              <span className="shrink-0 text-desk-dim">
+                {clip.has_embedded_audio ? "含音轨" : "纯画面"}
+              </span>
+            </div>
+            {clip.separate_audio_tracks.map((track) => (
+              <div
+                key={track.path}
+                className="flex justify-between gap-2 border-t border-desk-border pt-1.5"
+              >
+                <span className="truncate text-desk-text">{track.path}</span>
+                <span className="shrink-0 uppercase text-desk-accent">
+                  {track.source} · {track.format}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="bg-desk-panel border border-desk-border p-4 space-y-2">
+          <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-desk-dim">
+            <BookmarkIcon className="w-3 h-3" />
+            <span>高光书签 ({bookmarks.length})</span>
+          </div>
+          {bookmarks.length === 0 ? (
+            <p className="text-xs text-desk-dim">该片段暂无书签标记</p>
+          ) : (
+            <div className="space-y-1">
+              {bookmarks.map((bm) => (
+                <button
+                  key={bm.id}
+                  onClick={() => jumpTo(bm.timestamp_ms)}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs bg-desk-bg hover:bg-desk-raised border border-desk-border text-left"
+                >
+                  <span className="text-desk-text truncate">{bm.label}</span>
+                  <span className="font-mono text-desk-accent shrink-0 ml-2">
+                    {formatDuration(bm.timestamp_ms)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

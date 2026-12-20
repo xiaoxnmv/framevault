@@ -1,0 +1,210 @@
+export type VideoContainer = "mp4" | "mkv";
+export type VideoCodec = "h264" | "hevc" | "av1";
+export type ResolutionPreset = "p720" | "p1080" | "p1440" | "p2160";
+export type AudioRouteMode = "off" | "embed" | "separate" | "both";
+export type SeparateAudioFormat = "aac" | "wav" | "flac";
+export type GameRuleAction = "replay" | "record" | "both" | "ignore";
+export type CaptureTargetKind = "monitor" | "window";
+export type SessionMode =
+  | "idle"
+  | "replay_active"
+  | "recording"
+  | "replay_and_recording";
+
+export interface AudioRoutingConfig {
+  game: AudioRouteMode;
+  system: AudioRouteMode;
+  mic: AudioRouteMode;
+  separate_format: SeparateAudioFormat;
+}
+
+export interface AudioPreset {
+  id: string;
+  name: string;
+  description: string;
+  routing: AudioRoutingConfig;
+}
+
+export interface VideoOverride {
+  container: VideoContainer | null;
+  fps: number | null;
+  bitrate_kbps: number | null;
+}
+
+export interface GameRule {
+  id: string;
+  display_name: string;
+  exe_name: string;
+  window_title_contains: string | null;
+  enabled: boolean;
+  action: GameRuleAction;
+  capture_target: CaptureTargetKind;
+  audio_preset_id: string | null;
+  audio_override: AudioRoutingConfig | null;
+  video_override: VideoOverride | null;
+}
+
+export interface StorageConfig {
+  output_dir: string;
+  cache_dir: string;
+  warn_on_system_drive: boolean;
+  max_cache_gb: number;
+}
+
+export interface VideoConfig {
+  container: VideoContainer;
+  codec: VideoCodec;
+  resolution: ResolutionPreset;
+  fps: number;
+  bitrate_kbps: number;
+  target_monitor_id: string;
+}
+
+export interface ReplayConfig {
+  enabled: boolean;
+  duration_seconds: number;
+  ram_budget_mb: number;
+  disk_spill_enabled: boolean;
+}
+
+export interface AutomationConfig {
+  autostart: boolean;
+  silent_start_to_tray: boolean;
+  destroy_webview_on_close: boolean;
+  auto_detect_fullscreen_games: boolean;
+  game_rules: GameRule[];
+}
+
+export interface HotkeyConfig {
+  save_replay: string;
+  toggle_record: string;
+  screenshot: string;
+  add_bookmark: string;
+  toggle_window: string;
+  toggle_mic_mute: string;
+}
+
+export interface AppConfig {
+  storage: StorageConfig;
+  video: VideoConfig;
+  replay: ReplayConfig;
+  audio: AudioRoutingConfig;
+  audio_presets: AudioPreset[];
+  automation: AutomationConfig;
+  hotkeys: HotkeyConfig;
+}
+
+export interface EffectiveSessionConfig {
+  profile_name: string;
+  matched_rule_id: string | null;
+  action: GameRuleAction;
+  capture_target: CaptureTargetKind;
+  video: VideoConfig;
+  audio: AudioRoutingConfig;
+}
+
+export interface DriveInfo {
+  letter: string;
+  free_gb: number;
+  total_gb: number;
+  is_system_drive: boolean;
+}
+
+export interface MonitorInfo {
+  id: string;
+  name: string;
+  device_name: string;
+  is_primary: boolean;
+  width: number;
+  height: number;
+  refresh_hz: number;
+  left: number;
+  top: number;
+  adapter_hint: string | null;
+  is_virtual: boolean;
+}
+
+export interface GpuAdapterInfo {
+  name: string;
+  vendor_id: number;
+  dedicated_vram_mb: number;
+  is_hardware: boolean;
+}
+
+export interface EncoderCapabilities {
+  h264: boolean;
+  hevc: boolean;
+  av1: boolean;
+  preferred_backend: string;
+  adapters: GpuAdapterInfo[];
+}
+
+export interface RingBufferStats {
+  segment_count: number;
+  ram_segments: number;
+  disk_segments: number;
+  ram_used_bytes: number;
+  disk_used_bytes: number;
+  buffered_duration_ms: number;
+  max_duration_ms: number;
+  ram_budget_bytes: number;
+}
+
+export interface AudioTrackFile {
+  source: "game" | "system" | "mic" | string;
+  path: string;
+  format: string;
+  embedded_in_video: boolean;
+}
+
+export interface Bookmark {
+  id: string;
+  label: string;
+  timestamp_ms: number;
+  created_at_iso: string;
+}
+
+export interface ClipMetadata {
+  id: string;
+  game_name: string;
+  exe_name: string | null;
+  created_at_iso: string;
+  duration_ms: number;
+  container: VideoContainer;
+  codec: VideoCodec;
+  width: number;
+  height: number;
+  fps: number;
+  video_path: string;
+  thumb_path: string | null;
+  bookmarks_path: string | null;
+  bookmark_count: number;
+  has_embedded_audio: boolean;
+  has_mic_track: boolean;
+  mic_embedded: boolean;
+  separate_audio_tracks: AudioTrackFile[];
+  profile_name: string;
+  size_bytes: number;
+}
+
+export interface RuntimeSnapshot {
+  mode: SessionMode;
+  active_game_name: string;
+  active_exe_name: string | null;
+  effective: EffectiveSessionConfig;
+  mic_muted: boolean;
+  buffer: RingBufferStats;
+  last_screenshot_path: string | null;
+  last_saved_clip: ClipMetadata | null;
+  status_message: string;
+  encoder_caps: EncoderCapabilities;
+  monitors: MonitorInfo[];
+}
+
+export interface RunningWindowInfo {
+  pid: number;
+  exe_name: string;
+  title: string;
+  is_foreground: boolean;
+  is_fullscreen_like: boolean;
+}
