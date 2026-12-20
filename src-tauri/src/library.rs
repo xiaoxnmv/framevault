@@ -85,6 +85,39 @@ pub fn update_clip_details(
     Ok(target)
 }
 
+#[cfg(windows)]
+fn move_to_recycle_bin(dir: &Path) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+        FO_DELETE, SHFILEOPSTRUCTW,
+    };
+
+    // SHFileOperationW requires a double-null-terminated UTF-16 path string.
+    let mut wide: Vec<u16> = dir
+        .to_string_lossy()
+        .encode_utf16()
+        .chain([0u16, 0u16])
+        .collect();
+
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: Default::default(),
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(wide.as_mut_ptr()),
+        pTo: PCWSTR::null(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        fAnyOperationsAborted: Default::default(),
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: PCWSTR::null(),
+    };
+
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code != 0 || op.fAnyOperationsAborted.as_bool() {
+        return Err(format!("移入回收站失败 (code={code})"));
+    }
+    Ok(())
+}
+
 pub fn delete_clip_bundle(output_dir: &str, clip_id: &str) -> Result<(), String> {
     let clips = scan_clips(output_dir);
     let Some(target) = clips.into_iter().find(|c| c.id == clip_id) else {
@@ -105,7 +138,17 @@ pub fn delete_clip_bundle(output_dir: &str, clip_id: &str) -> Result<(), String>
         if !parent_canon.join("clip_meta.json").is_file() {
             return Err("目标目录缺少 clip_meta.json，已取消删除".to_string());
         }
-        fs::remove_dir_all(&parent_canon).map_err(|e| format!("删除录像目录失败: {e}"))?;
+        #[cfg(windows)]
+        {
+            // Canonicalized \\?\C:\... prefix is rejected by SHFileOperationW; strip verbatim prefix.
+            let raw = parent_canon.to_string_lossy();
+            let clean = raw.strip_prefix("\\\\?\\").unwrap_or(&raw);
+            move_to_recycle_bin(Path::new(clean))?;
+        }
+        #[cfg(not(windows))]
+        {
+            fs::remove_dir_all(&parent_canon).map_err(|e| format!("删除录像目录失败: {e}"))?;
+        }
     }
     Ok(())
 }

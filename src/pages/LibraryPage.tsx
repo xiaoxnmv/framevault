@@ -43,6 +43,8 @@ export function LibraryPage({
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingDeleteClip, setPendingDeleteClip] = useState<ClipMetadata | null>(null);
+  const [pendingBatchConfirm, setPendingBatchConfirm] = useState(false);
 
   const q = query.trim().toLowerCase();
   const filtered = clips
@@ -168,13 +170,13 @@ export function LibraryPage({
             </button>
           </div>
           <button
-            onClick={handleBatchDelete}
+            onClick={() => setPendingBatchConfirm(true)}
             disabled={selectedIds.length === 0}
             className="flex items-center gap-1.5 px-3 py-1 bg-desk-rec text-white border border-desk-rec disabled:opacity-40"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>
-              {isEn ? "Batch Delete (skips starred)" : "批量删除（跳过星标）"}
+              {isEn ? "Move to Recycle Bin" : "移入回收站（跳过星标）"}
             </span>
           </button>
         </div>
@@ -329,7 +331,7 @@ export function LibraryPage({
                         <FolderOpen className="w-3.5 h-3.5" />
                       </button>
                       <button
-                        onClick={() => onDeleteClip(clip)}
+                        onClick={() => setPendingDeleteClip(clip)}
                         disabled={clip.favorite}
                         className="p-1.5 text-desk-muted hover:text-desk-rec hover:bg-desk-raised border border-transparent hover:border-desk-border disabled:opacity-30"
                         title={
@@ -338,8 +340,8 @@ export function LibraryPage({
                               ? "Unstar first to delete"
                               : "请先取消星标再删除"
                             : isEn
-                              ? "Delete clip bundle"
-                              : "删除录像包"
+                              ? "Move to Recycle Bin"
+                              : "移入回收站"
                         }
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -350,6 +352,60 @@ export function LibraryPage({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Double-confirmation modal for moving single or batch clips to Windows Recycle Bin */}
+      {(pendingDeleteClip || pendingBatchConfirm) && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="bg-desk-panel border border-desk-borderStrong max-w-sm w-full p-5 space-y-4">
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-semibold text-desk-text">
+                {pendingBatchConfirm
+                  ? isEn
+                    ? `Move ${selectedIds.length} clip(s) to Recycle Bin?`
+                    : `确认将 ${selectedIds.length} 个录像移入回收站？`
+                  : isEn
+                    ? "Move clip to Recycle Bin?"
+                    : "确认将此录像移入回收站？"}
+              </h3>
+              <p className="text-xs text-desk-muted leading-relaxed">
+                {pendingBatchConfirm
+                  ? isEn
+                    ? "Starred clips will be skipped automatically. Deleted files can be restored from the Windows Recycle Bin."
+                    : "已星标锁定的片段会自动跳过。删除后可在 Windows 回收站中还原。"
+                  : isEn
+                    ? `"${pendingDeleteClip?.title ?? pendingDeleteClip?.game_name}" and its separated audio files will be moved to the Windows Recycle Bin.`
+                    : `「${pendingDeleteClip?.title ?? pendingDeleteClip?.game_name}」及其伴生音轨将移入 Windows 回收站，可随时还原。`}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => {
+                  setPendingDeleteClip(null);
+                  setPendingBatchConfirm(false);
+                }}
+                className="px-3 py-1.5 text-xs bg-desk-bg hover:bg-desk-raised border border-desk-border text-desk-muted hover:text-desk-text"
+              >
+                {isEn ? "Cancel" : "取消"}
+              </button>
+              <button
+                onClick={async () => {
+                  if (pendingBatchConfirm) {
+                    setPendingBatchConfirm(false);
+                    await handleBatchDelete();
+                  } else if (pendingDeleteClip) {
+                    const target = pendingDeleteClip;
+                    setPendingDeleteClip(null);
+                    onDeleteClip(target);
+                  }
+                }}
+                className="px-3 py-1.5 text-xs font-medium bg-desk-rec border border-desk-rec text-white hover:opacity-90"
+              >
+                {isEn ? "Move to Recycle Bin" : "确认移入回收站"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
