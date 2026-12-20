@@ -18,7 +18,7 @@ pub fn open_or_focus_main_window(app: &AppHandle) -> tauri::Result<()> {
     }
 
     let win = WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
-        .title("LoveOp Replay")
+        .title("FrameVault")
         .inner_size(1200.0, 760.0)
         .min_inner_size(860.0, 560.0)
         .center()

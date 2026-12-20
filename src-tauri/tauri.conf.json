@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "LoveOp Replay",
+  "productName": "FrameVault",
   "version": "0.1.0",
-  "identifier": "com.loveop.replay",
+  "identifier": "com.framevault.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",

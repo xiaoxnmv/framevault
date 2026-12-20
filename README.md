@@ -1,39 +1,31 @@
-# LoveOp Replay
+# FrameVault
 
-轻量级 Windows 即时回放与音画分离录屏工具（Tauri v2 + Rust + 系统原生 WebView2）。
+Lightweight Windows instant replay & audio-separated screen recorder built with **Tauri v2 + Rust + native WebView2**.
 
-## 核心特性（Phase 1）
+## Key Features
 
-- **后台零 WebView2 内存策略**：最小化到系统托盘或开机静默启动（`--minimized`）时彻底销毁 WebView2 实例，仅保留原生 Rust 守护进程与托盘；打开控制台时按需重建。
-- **自由音画分离路由**：支持游戏进程音、系统总音、麦克风三路独立配置（关闭 / 内嵌 / 独立文件 / 内嵌+独立），默认支持「纯画面无声视频 + 独立同名音频文件」（WAV / FLAC / AAC）。
-- **按软件/游戏独立预设**：可从当前运行程序一键添加规则，为不同游戏绑定不同录制动作与音轨方案（如游戏 A 仅录游戏音关麦，游戏 B 全音轨正常录制），切换即生效。
-- **智能双模式环形缓冲**：热分片驻留内存，超出内存上限后自动分段溢写到自定义非系统盘缓存目录，支持最高 2 小时即时回放。
-- **深色暗房 / 剪辑台界面**：无流动微光与花哨动效；左侧边栏直接列出各游戏/软件分组，点击即查看对应录像；预览页**仅在该录像录有麦克风音轨时**动态显示麦克风开关。
-- **硬件能力动态探测 & 多显示器支持**：枚举物理屏与虚拟屏，动态探测本机显卡硬件编码能力（NVENC / AMF / QSV，不支持的编码如 AV1 自动置灰）。
-- **高光书签 & 无损截图**：支持打时间戳标记、导出 `clip_bookmarks.json` 以及原生 Win32 无损 PNG 截图。
+- **Zero-WebView2 Background Footprint**: Destroys the WebView2 renderer when closed/minimized to tray; only the tiny native Rust service remains resident.
+- **2-Hour Instant Replay + Sub-Clip Save**: GOP-aligned rolling buffer with `30s / 1m / 5m / Full` quick saves and double-confirmation start/pause.
+- **Audio Separation & Device Lock**: Capture system/game loopback and microphone independently as embedded tracks or standalone `WAV / FLAC / AAC` sidecar files. Lock exact speaker & mic devices with `0%–200%` gain, 3-state mic mode (`Always On / Muted / Push-to-Talk`), and live VU meters.
+- **DaVinci Warm Amber Editing Desk**: 4 darkroom themes, custom accent hex, sharp/soft corners, `90% / 100% / 110%` font scale, density toggle, and `zh-CN / en-US` i18n.
+- **Visual Trim Timeline & Media Library**: Dual-handle trim bar (`Space / I / O / ← →`), lossless `-c copy` export syncing sidecar audio, star-lock deletion protection, custom title/tags, batch delete, and Chapters TXT / CSV bookmark export.
+- **Per-Game Automation & Clipboard Screenshot**: Drag-and-drop `.exe`/`.lnk` shortcut rules, `draw_mouse` and mic-mode per-game overrides, privacy soft-pause on desktop, press-to-record global hotkeys, and 3-mode screenshot with Windows clipboard copy.
+- **Auto-Save Config**: Every setting and hotkey change auto-saves immediately — no manual save button needed after editing.
 
-## 开发与验证
+## Development
 
 ```bash
-# 安装前端依赖
 npm install
-
-# 前端类型检查与构建
 npm run build
-
-# 运行 Rust 单元测试
-cd src-tauri
-cargo test
-
-# 启动桌面应用（开发模式）
+cd src-tauri && cargo test --lib
 npm run tauri dev
 ```
 
-## 提交规范
+## Releases
 
-本项目遵循 [Conventional Commits](https://www.conventionalcommits.org/)：
-- `feat(scope): ...` 新功能
-- `fix(scope): ...` 问题修复
-- `chore(scope): ...` 构建/工具/脚手架变更
-- `docs: ...` 文档更新
-- `test(scope): ...` 测试相关
+- **Beta**: `v0.1.0-beta.1` (pre-release)
+- **Stable**: `v0.1.0`
+
+## License
+
+[MIT](./LICENSE)

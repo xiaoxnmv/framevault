@@ -111,7 +111,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
-        .tooltip("LoveOp Replay")
+        .tooltip("FrameVault")
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => {
                 let _ = open_or_focus_main_window(app);

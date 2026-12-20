@@ -96,7 +96,7 @@ export function Sidebar({
             }`}
           />
           <span className="font-semibold text-sm tracking-tight text-desk-text truncate">
-            LoveOp Replay
+            FrameVault
           </span>
         </div>
         <span className="text-[11px] font-mono text-desk-dim">v0.1</span>
