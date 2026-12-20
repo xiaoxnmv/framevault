@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build & attach Windows exe to (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
 
 permissions:
   contents: write
@@ -11,11 +17,14 @@ permissions:
 jobs:
   release-windows:
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -36,7 +45,7 @@ jobs:
         id: channel
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = "$env:RELEASE_TAG"
           if ($tag -match "-(alpha|beta|rc|test|t)") {
             "is_prerelease=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           } else {
@@ -50,17 +59,29 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
-          Get-ChildItem -Path "src-tauri/target/release/bundle" -Recurse -File -Include *.exe,*.msi |
-            Copy-Item -Destination dist-release -Force
-          if (Test-Path "src-tauri/target/release/loveop-replay.exe") {
-            Copy-Item "src-tauri/target/release/loveop-replay.exe" -Destination "dist-release/FrameVault-${{ github.ref_name }}-windows-x64.exe" -Force
+          if (Test-Path "src-tauri/target/release/bundle") {
+            Get-ChildItem -Path "src-tauri/target/release/bundle" -Recurse -File -Include *.exe,*.msi |
+              Copy-Item -Destination dist-release -Force
           }
+          $standalone = Get-ChildItem -Path "src-tauri/target/release" -MaxDepth 1 -File -Filter "*.exe" |
+            Where-Object { $_.Name -notmatch "build-script" } |
+            Select-Object -First 1
+          if ($standalone) {
+            Copy-Item $standalone.FullName -Destination "dist-release/FrameVault-$env:RELEASE_TAG-windows-x64.exe" -Force
+          }
+          Get-ChildItem dist-release | Select-Object Name, Length
 
-      - name: Create or update GitHub Release automatically
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrameVault-${{ env.RELEASE_TAG }}-windows-x64
+          path: dist-release/*
+
+      - name: Create or update GitHub Release with exe
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: FrameVault ${{ github.ref_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: FrameVault ${{ env.RELEASE_TAG }}
           prerelease: ${{ steps.channel.outputs.is_prerelease }}
           generate_release_notes: true
           body: |
