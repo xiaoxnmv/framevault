@@ -30,6 +30,23 @@ impl Default for UiDensity {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CornerStyle {
+    Sharp,
+    Soft,
+}
+
+impl Default for CornerStyle {
+    fn default() -> Self {
+        Self::Sharp
+    }
+}
+
+fn default_font_scale_pct() -> u32 {
+    100
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppearanceConfig {
     #[serde(default)]
@@ -38,6 +55,10 @@ pub struct AppearanceConfig {
     pub custom_accent_hex: Option<String>,
     #[serde(default)]
     pub density: UiDensity,
+    #[serde(default)]
+    pub corners: CornerStyle,
+    #[serde(default = "default_font_scale_pct")]
+    pub font_scale_pct: u32,
 }
 
 impl Default for AppearanceConfig {
@@ -46,6 +67,8 @@ impl Default for AppearanceConfig {
             theme: ThemeId::WarmAmber,
             custom_accent_hex: None,
             density: UiDensity::Comfortable,
+            corners: CornerStyle::Sharp,
+            font_scale_pct: 100,
         }
     }
 }
@@ -113,8 +136,24 @@ fn default_true() -> bool {
     true
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenshotMode {
+    SaveAndCopy,
+    ClipboardOnly,
+    SaveOnly,
+}
+
+impl Default for ScreenshotMode {
+    fn default() -> Self {
+        Self::SaveAndCopy
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenshotConfig {
+    #[serde(default)]
+    pub mode: ScreenshotMode,
     #[serde(default)]
     pub format: ScreenshotFormat,
     #[serde(default = "default_jpg_quality")]
@@ -126,6 +165,7 @@ pub struct ScreenshotConfig {
 impl Default for ScreenshotConfig {
     fn default() -> Self {
         Self {
+            mode: ScreenshotMode::SaveAndCopy,
             format: ScreenshotFormat::Png,
             jpg_quality: 92,
             copy_to_clipboard: true,
@@ -620,6 +660,11 @@ impl AppConfig {
             _ => 320,
         };
         self.screenshot.jpg_quality = self.screenshot.jpg_quality.clamp(50, 100);
+        self.appearance.font_scale_pct = match self.appearance.font_scale_pct {
+            0..=94 => 90,
+            95..=104 => 100,
+            _ => 110,
+        };
         if self.language != "zh-CN" && self.language != "en-US" {
             self.language = default_language();
         }

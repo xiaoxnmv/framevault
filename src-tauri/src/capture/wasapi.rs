@@ -159,6 +159,8 @@ pub fn start_wasapi_capture(
     device_id: Option<String>,
     output_wav: PathBuf,
     muted: Option<Arc<AtomicBool>>,
+    gain_pct: u32,
+    ptt_active: Option<Arc<AtomicBool>>,
 ) -> Result<WasapiCaptureHandle, String> {
     if let Some(parent) = output_wav.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建音频目录失败: {e}"))?;
@@ -173,7 +175,16 @@ pub fn start_wasapi_capture(
     let join = std::thread::Builder::new()
         .name(format!("wasapi-{source:?}"))
         .spawn(move || {
-            run_wasapi_loop(source, device_id, thread_path, thread_stop, muted, thread_level)
+            run_wasapi_loop(
+                source,
+                device_id,
+                thread_path,
+                thread_stop,
+                muted,
+                gain_pct,
+                ptt_active,
+                thread_level,
+            )
         })
         .map_err(|e| format!("启动音频采集线程失败: {e}"))?;
 
@@ -191,6 +202,8 @@ pub fn start_wasapi_capture(
     _device_id: Option<String>,
     _output_wav: PathBuf,
     _muted: Option<Arc<AtomicBool>>,
+    _gain_pct: u32,
+    _ptt_active: Option<Arc<AtomicBool>>,
 ) -> Result<WasapiCaptureHandle, String> {
     Err("仅支持 Windows WASAPI 音频捕获".to_string())
 }
@@ -202,6 +215,8 @@ fn run_wasapi_loop(
     output_wav: PathBuf,
     stop_flag: Arc<AtomicBool>,
     muted: Option<Arc<AtomicBool>>,
+    gain_pct: u32,
+    ptt_active: Option<Arc<AtomicBool>>,
     level_bits: Arc<std::sync::atomic::AtomicU32>,
 ) -> Result<u64, String> {
     use std::fs::File;
@@ -339,6 +354,8 @@ fn run_wasapi_loop(
         let mut last_header_flush = std::time::Instant::now();
         let mut pcm_scratch: Vec<u8> = Vec::with_capacity(16384);
 
+        let gain_mult = (gain_pct.clamp(0, 200) as f32) / 100.0;
+
         while !stop_flag.load(Ordering::Relaxed) {
             let mut packet_frames = capture.GetNextPacketSize().unwrap_or(0);
             if packet_frames == 0 {
@@ -357,7 +374,12 @@ fn run_wasapi_loop(
                     break;
                 }
 
+                let ptt_muted = ptt_active
+                    .as_ref()
+                    .map(|p| !p.load(Ordering::Relaxed))
+                    .unwrap_or(false);
                 let is_silent = (flags & 0x2) != 0
+                    || ptt_muted
                     || muted
                         .as_ref()
                         .map(|m| m.load(Ordering::Relaxed))
@@ -377,7 +399,8 @@ fn run_wasapi_loop(
                     );
                     for f in 0..frames {
                         for c in 0..out_ch {
-                            let sample = floats[f * src_channels + c.min(src_channels - 1)]
+                            let sample = (floats[f * src_channels + c.min(src_channels - 1)]
+                                * gain_mult)
                                 .clamp(-1.0, 1.0);
                             let abs = sample.abs();
                             if abs > peak {
@@ -394,11 +417,15 @@ fn run_wasapi_loop(
                     );
                     for f in 0..frames {
                         for c in 0..out_ch {
-                            let s16 = samples[f * src_channels + c.min(src_channels - 1)];
-                            let abs = (s16 as f32).abs() / 32768.0;
+                            let raw_f = (samples[f * src_channels + c.min(src_channels - 1)]
+                                as f32)
+                                / 32768.0;
+                            let scaled = (raw_f * gain_mult).clamp(-1.0, 1.0);
+                            let abs = scaled.abs();
                             if abs > peak {
                                 peak = abs;
                             }
+                            let s16 = (scaled * 32767.0) as i16;
                             pcm_scratch.extend_from_slice(&s16.to_le_bytes());
                         }
                     }
@@ -454,8 +481,14 @@ mod tests {
         if let Some(dev) = list.inputs.first() {
             let tmp = tempfile::tempdir().unwrap();
             let wav = tmp.path().join("probe_mic.wav");
-            let handle =
-                start_wasapi_capture(WasapiSource::Microphone, Some(dev.id.clone()), wav.clone(), None)
+            let handle = start_wasapi_capture(
+                WasapiSource::Microphone,
+                Some(dev.id.clone()),
+                wav.clone(),
+                None,
+                100,
+                None,
+            )
                     .expect("start mic capture");
             std::thread::sleep(std::time::Duration::from_millis(450));
             let bytes = handle.stop().expect("stop mic capture");

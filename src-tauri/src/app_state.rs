@@ -3,7 +3,7 @@ use crate::capture::monitor::{enumerate_monitors, MonitorInfo};
 use crate::capture::muxer::ClipMetadata;
 use crate::capture::recorder::{ActiveRecording, ActiveReplayBuffer};
 use crate::capture::ring_buffer::{Bookmark, HybridRingBuffer, RingBufferStats};
-use crate::config::{load_config, AppConfig, EffectiveSessionConfig};
+use crate::config::{enumerate_drives, load_config, AppConfig, EffectiveSessionConfig};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -30,6 +30,10 @@ pub struct RuntimeSnapshot {
     pub recording_elapsed_ms: u64,
     pub speaker_level: f32,
     pub mic_level: f32,
+    pub output_drive_free_gb: f64,
+    pub low_disk_warning: bool,
+    pub estimated_record_minutes: u32,
+    pub privacy_paused: bool,
     pub last_screenshot_path: Option<String>,
     pub last_saved_clip: Option<ClipMetadata>,
     pub status_message: String,
@@ -41,6 +45,8 @@ pub struct AppState {
     pub config: Mutex<AppConfig>,
     pub mode: Mutex<SessionMode>,
     pub mic_muted: Arc<AtomicBool>,
+    pub ptt_active: Arc<AtomicBool>,
+    pub privacy_paused: Arc<AtomicBool>,
     pub active_game_name: Mutex<String>,
     pub active_exe_name: Mutex<Option<String>>,
     pub last_screenshot_path: Mutex<Option<String>>,
@@ -69,6 +75,8 @@ impl AppState {
             config: Mutex::new(cfg),
             mode: Mutex::new(SessionMode::Idle),
             mic_muted: Arc::new(AtomicBool::new(false)),
+            ptt_active: Arc::new(AtomicBool::new(false)),
+            privacy_paused: Arc::new(AtomicBool::new(false)),
             active_game_name: Mutex::new("桌面".to_string()),
             active_exe_name: Mutex::new(None),
             last_screenshot_path: Mutex::new(None),
@@ -80,6 +88,11 @@ impl AppState {
             encoder_caps,
             monitors,
         }
+    }
+
+    pub fn selected_monitor(&self, target_monitor_id: &str) -> Option<&MonitorInfo> {
+        let idx = self.resolve_monitor_index(target_monitor_id);
+        self.monitors.get(idx)
     }
 
     fn resolve_monitor_index(&self, target_monitor_id: &str) -> usize {
@@ -142,6 +155,24 @@ impl AppState {
             0
         };
 
+        let output_drive_free_gb = {
+            let prefix = cfg.storage.output_dir.chars().take(2).collect::<String>();
+            enumerate_drives()
+                .into_iter()
+                .find(|d| d.letter.eq_ignore_ascii_case(&prefix))
+                .map(|d| d.free_gb)
+                .unwrap_or(0.0)
+        };
+        let low_disk_warning =
+            output_drive_free_gb > 0.0 && output_drive_free_gb < (cfg.storage.low_disk_warn_gb as f64);
+        let mb_per_min = (effective.video.bitrate_kbps as f64 * 60.0) / (8.0 * 1024.0);
+        let estimated_record_minutes = if mb_per_min > 0.0 && output_drive_free_gb > 0.0 {
+            ((output_drive_free_gb * 1024.0) / mb_per_min).floor() as u32
+        } else {
+            0
+        };
+        let privacy_paused = self.privacy_paused.load(Ordering::Relaxed);
+
         let last_screenshot_path = self.last_screenshot_path.lock().clone();
         let last_saved_clip = self.last_saved_clip.lock().clone();
         let status_message = self.status_message.lock().clone();
@@ -156,6 +187,10 @@ impl AppState {
             recording_elapsed_ms,
             speaker_level,
             mic_level,
+            output_drive_free_gb,
+            low_disk_warning,
+            estimated_record_minutes,
+            privacy_paused,
             last_screenshot_path,
             last_saved_clip,
             status_message,
@@ -183,6 +218,7 @@ impl AppState {
                 effective,
                 &self.encoder_caps,
                 mon_idx,
+                Arc::clone(&self.ptt_active),
             ) {
                 Ok(replay) => {
                     *self.active_replay.lock() = Some(replay);
@@ -200,12 +236,20 @@ impl AppState {
     }
 
     pub fn save_replay(&self) -> Result<ClipMetadata, String> {
-        let out_dir = self.config.lock().storage.output_dir.clone();
+        let default_secs = self.config.lock().replay.save_last_seconds;
+        self.save_replay_duration(default_secs)
+    }
+
+    pub fn save_replay_duration(&self, last_seconds: Option<u32>) -> Result<ClipMetadata, String> {
+        let (out_dir, template) = {
+            let cfg = self.config.lock();
+            (cfg.storage.output_dir.clone(), cfg.storage.naming_template.clone())
+        };
         let replay_guard = self.active_replay.lock();
         let Some(ref replay) = *replay_guard else {
             return Err("即时回放未运行，无法保存".to_string());
         };
-        let meta = replay.save_replay(&out_dir)?;
+        let meta = replay.save_replay(&out_dir, &template, last_seconds)?;
         drop(replay_guard);
         *self.last_saved_clip.lock() = Some(meta.clone());
         *self.status_message.lock() = format!("已保存即时回放：{}", meta.video_path);
@@ -239,11 +283,13 @@ impl AppState {
             let mon_idx = self.resolve_monitor_index(&effective.video.target_monitor_id);
             match ActiveRecording::start(
                 &cfg.storage.output_dir,
+                &cfg.storage.naming_template,
                 game_name,
                 exe_name,
                 effective,
                 &self.encoder_caps,
                 Arc::clone(&self.mic_muted),
+                Arc::clone(&self.ptt_active),
                 mon_idx,
             ) {
                 Ok(rec) => {

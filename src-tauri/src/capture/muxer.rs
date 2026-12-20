@@ -37,6 +37,12 @@ pub struct ClipMetadata {
     pub separate_audio_tracks: Vec<AudioTrackFile>,
     pub profile_name: String,
     pub size_bytes: u64,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub favorite: bool,
 }
 
 pub fn sanitize_folder_name(name: &str) -> String {
@@ -55,17 +61,44 @@ pub fn sanitize_folder_name(name: &str) -> String {
     }
 }
 
-pub fn allocate_clip_directory(output_dir: &str, game_name: &str) -> Result<PathBuf, String> {
-    let base_stamp = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+pub fn render_naming_template(
+    template: &str,
+    game_name: &str,
+    width: u32,
+    height: u32,
+    fps: u32,
+) -> String {
+    let now = Local::now();
+    let safe_game = sanitize_folder_name(game_name);
+    let rendered = template
+        .replace("{game}", &safe_game)
+        .replace("{date}", &now.format("%Y-%m-%d").to_string())
+        .replace("{time}", &now.format("%H-%M-%S").to_string())
+        .replace("{res}", &format!("{width}x{height}"))
+        .replace("{fps}", &format!("{fps}fps"));
+    sanitize_folder_name(&rendered)
+}
+
+pub fn allocate_clip_directory_named(
+    output_dir: &str,
+    game_name: &str,
+    folder_name: &str,
+) -> Result<PathBuf, String> {
+    let safe_name = sanitize_folder_name(folder_name);
     let parent = Path::new(output_dir).join(sanitize_folder_name(game_name));
-    let mut folder = parent.join(&base_stamp);
+    let mut folder = parent.join(&safe_name);
     let mut seq = 2u32;
     while folder.exists() {
-        folder = parent.join(format!("{base_stamp}_{seq}"));
+        folder = parent.join(format!("{safe_name}_{seq}"));
         seq += 1;
     }
     fs::create_dir_all(&folder).map_err(|e| format!("创建录像目录失败: {e}"))?;
     Ok(folder)
+}
+
+pub fn allocate_clip_directory(output_dir: &str, game_name: &str) -> Result<PathBuf, String> {
+    let base_stamp = Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+    allocate_clip_directory_named(output_dir, game_name, &base_stamp)
 }
 
 /// Write raw 16-bit PCM mono/stereo samples as a standard RIFF WAVE file.
@@ -155,5 +188,11 @@ mod tests {
     fn sanitize_folder_name_removes_illegal_chars() {
         assert_eq!(sanitize_folder_name("Game: Test/1*"), "Game_ Test_1_");
         assert_eq!(sanitize_folder_name("   "), "桌面");
+    }
+
+    #[test]
+    fn render_naming_template_replaces_tokens_and_sanitizes() {
+        let out = render_naming_template("{game}_{res}_{fps}", "Valorant:Test", 1920, 1080, 60);
+        assert_eq!(out, "Valorant_Test_1920x1080_60fps");
     }
 }

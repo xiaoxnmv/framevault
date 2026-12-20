@@ -1,5 +1,5 @@
 use crate::app_state::{AppState, RuntimeSnapshot};
-use crate::capture::capture_screenshot_png;
+use crate::capture::{capture_screenshot, play_feedback_chime};
 use crate::capture::muxer::ClipMetadata;
 use crate::capture::ring_buffer::Bookmark;
 use crate::capture::wasapi::{enumerate_audio_devices, AudioDeviceList};
@@ -8,7 +8,10 @@ use crate::game_detector::{
     enumerate_running_windows, resolve_app_file, ResolvedAppFile, RunningWindowInfo,
 };
 use crate::hotkeys::register_hotkeys;
-use crate::library::{delete_clip_bundle, load_clip_bookmarks, open_in_explorer, scan_clips};
+use crate::library::{
+    batch_delete_clips, delete_clip_bundle, export_clip_bookmarks, load_clip_bookmarks,
+    open_in_explorer, scan_clips, update_clip_details, BatchDeleteResult,
+};
 use crate::refresh_tray_menu;
 use crate::window_manager::destroy_main_window;
 use std::path::PathBuf;
@@ -94,7 +97,21 @@ pub fn toggle_recording(app: AppHandle, state: State<'_, AppState>) -> RuntimeSn
 
 #[tauri::command]
 pub fn save_replay(state: State<'_, AppState>) -> Result<ClipMetadata, String> {
-    state.save_replay()
+    let sound_on = state.config.lock().feedback.sound_enabled;
+    let meta = state.save_replay()?;
+    play_feedback_chime(sound_on);
+    Ok(meta)
+}
+
+#[tauri::command]
+pub fn save_replay_duration(
+    state: State<'_, AppState>,
+    last_seconds: Option<u32>,
+) -> Result<ClipMetadata, String> {
+    let sound_on = state.config.lock().feedback.sound_enabled;
+    let meta = state.save_replay_duration(last_seconds)?;
+    play_feedback_chime(sound_on);
+    Ok(meta)
 }
 
 #[tauri::command]
@@ -106,12 +123,30 @@ pub fn toggle_mic_mute(app: AppHandle, state: State<'_, AppState>) -> RuntimeSna
 
 #[tauri::command]
 pub fn take_screenshot(state: State<'_, AppState>) -> Result<String, String> {
-    let out_dir = state.config.lock().storage.output_dir.clone();
-    let game_name = state.active_game_name.lock().clone();
-    let path = capture_screenshot_png(&out_dir, &game_name)?;
-    *state.last_screenshot_path.lock() = Some(path.clone());
-    *state.status_message.lock() = format!("截图已保存：{path}");
-    Ok(path)
+    let (out_dir, game_name, sc_cfg, mon, sound_on) = {
+        let cfg = state.config.lock();
+        let mon = state.selected_monitor(&cfg.video.target_monitor_id).cloned();
+        (
+            cfg.storage.output_dir.clone(),
+            state.active_game_name.lock().clone(),
+            cfg.screenshot.clone(),
+            mon,
+            cfg.feedback.sound_enabled,
+        )
+    };
+    let res = capture_screenshot(&out_dir, &game_name, mon.as_ref(), &sc_cfg)?;
+    if let Some(ref p) = res.path {
+        *state.last_screenshot_path.lock() = Some(p.clone());
+    }
+    let msg = match (&res.path, res.copied_to_clipboard) {
+        (Some(p), true) => format!("截图已保存并复制到剪贴板：{p}"),
+        (Some(p), false) => format!("截图已保存：{p}"),
+        (None, true) => "截图已复制到 Windows 剪贴板".to_string(),
+        (None, false) => "截图完成".to_string(),
+    };
+    *state.status_message.lock() = msg.clone();
+    play_feedback_chime(sound_on);
+    Ok(res.path.unwrap_or(msg))
 }
 
 #[tauri::command]
@@ -134,6 +169,69 @@ pub fn get_clip_bookmarks(state: State<'_, AppState>, clip_id: String) -> Vec<Bo
         .find(|c| c.id == clip_id)
         .map(load_clip_bookmarks)
         .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn update_clip_info(
+    state: State<'_, AppState>,
+    clip_id: String,
+    title: Option<String>,
+    tags: Vec<String>,
+    favorite: bool,
+) -> Result<ClipMetadata, String> {
+    let out_dir = state.config.lock().storage.output_dir.clone();
+    update_clip_details(&out_dir, &clip_id, title, tags, favorite)
+}
+
+#[tauri::command]
+pub fn batch_delete_clips_cmd(
+    state: State<'_, AppState>,
+    clip_ids: Vec<String>,
+) -> Result<BatchDeleteResult, String> {
+    let out_dir = state.config.lock().storage.output_dir.clone();
+    batch_delete_clips(&out_dir, &clip_ids)
+}
+
+#[tauri::command]
+pub fn export_bookmarks(
+    state: State<'_, AppState>,
+    clip_id: String,
+    format: String,
+) -> Result<String, String> {
+    let out_dir = state.config.lock().storage.output_dir.clone();
+    export_clip_bookmarks(&out_dir, &clip_id, &format)
+}
+
+#[tauri::command]
+pub fn export_config_json(state: State<'_, AppState>) -> Result<String, String> {
+    serde_json::to_string_pretty(&*state.config.lock())
+        .map_err(|e| format!("导出配置失败: {e}"))
+}
+
+#[tauri::command]
+pub fn import_config_json(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    raw_json: String,
+) -> Result<AppConfig, String> {
+    let mut cfg: AppConfig =
+        serde_json::from_str(&raw_json).map_err(|e| format!("配置文件格式无效: {e}"))?;
+    cfg.sanitize();
+    save_config(&cfg)?;
+    *state.config.lock() = cfg.clone();
+    register_hotkeys(&app, &cfg.hotkeys);
+    refresh_tray_menu(&app);
+    Ok(cfg)
+}
+
+#[tauri::command]
+pub fn reset_config(app: AppHandle, state: State<'_, AppState>) -> Result<AppConfig, String> {
+    let cfg = AppConfig::default();
+    save_config(&cfg)?;
+    *state.config.lock() = cfg.clone();
+    register_hotkeys(&app, &cfg.hotkeys);
+    refresh_tray_menu(&app);
+    Ok(cfg)
 }
 
 #[tauri::command]

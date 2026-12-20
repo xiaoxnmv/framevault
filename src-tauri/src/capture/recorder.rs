@@ -1,12 +1,13 @@
 use crate::capture::encoder::EncoderCapabilities;
 use crate::capture::muxer::{
-    allocate_clip_directory, build_audio_track_flags, write_clip_bookmarks, write_clip_meta,
-    AudioTrackFile, ClipMetadata,
+    allocate_clip_directory, allocate_clip_directory_named, build_audio_track_flags,
+    render_naming_template, write_clip_bookmarks, write_clip_meta, AudioTrackFile, ClipMetadata,
 };
 use crate::capture::ring_buffer::Bookmark;
 use crate::capture::wasapi::{start_wasapi_capture, WasapiCaptureHandle, WasapiSource};
 use crate::config::{
-    EffectiveSessionConfig, SeparateAudioFormat, VideoCodec, VideoContainer,
+    EffectiveSessionConfig, EncoderPreset, MicMode, RateControlMode, SeparateAudioFormat,
+    VideoCodec, VideoContainer,
 };
 use chrono::Local;
 use std::fs::{self, File};
@@ -80,7 +81,11 @@ fn container_ext(container: VideoContainer) -> &'static str {
     }
 }
 
-fn transcode_wav_if_needed(wav_path: &Path, fmt: SeparateAudioFormat) -> Result<PathBuf, String> {
+fn transcode_wav_if_needed(
+    wav_path: &Path,
+    fmt: SeparateAudioFormat,
+    audio_bitrate_kbps: u32,
+) -> Result<PathBuf, String> {
     if fmt == SeparateAudioFormat::Wav {
         return Ok(wav_path.to_path_buf());
     }
@@ -93,7 +98,7 @@ fn transcode_wav_if_needed(wav_path: &Path, fmt: SeparateAudioFormat) -> Result<
             cmd.args(["-c:a", "flac"]);
         }
         SeparateAudioFormat::Aac => {
-            cmd.args(["-c:a", "aac", "-b:a", "192k"]);
+            cmd.args(["-c:a", "aac", "-b:a", &format!("{}k", audio_bitrate_kbps)]);
         }
         SeparateAudioFormat::Wav => unreachable!(),
     }
@@ -183,28 +188,35 @@ pub struct ActiveRecording {
 impl ActiveRecording {
     pub fn start(
         output_dir: &str,
+        naming_template: &str,
         game_name: String,
         exe_name: Option<String>,
         effective: EffectiveSessionConfig,
         caps: &EncoderCapabilities,
         mic_muted: Arc<AtomicBool>,
+        ptt_active: Arc<AtomicBool>,
         monitor_index: usize,
     ) -> Result<Self, String> {
-        let clip_dir = allocate_clip_directory(output_dir, &game_name)?;
-        let ext = container_ext(effective.video.container);
-        let raw_video_path = clip_dir.join(format!("clip_raw.{ext}"));
         let (w, h) = effective.video.resolution.dimensions();
         let fps = effective.video.fps.clamp(30, 120);
-        let bitrate_k = effective.video.bitrate_kbps;
+        let folder_name = render_naming_template(naming_template, &game_name, w, h, fps);
+        let clip_dir = allocate_clip_directory_named(output_dir, &game_name, &folder_name)?;
+        let ext = container_ext(effective.video.container);
+        let raw_video_path = clip_dir.join(format!("clip_raw.{ext}"));
         let encoder = pick_video_encoder(effective.video.codec, caps);
 
         // Try DXGI Desktop Duplication (ddagrab) on the exact selected monitor first, fallback to gdigrab.
-        let child = spawn_video_capture(&raw_video_path, w, h, fps, bitrate_k, encoder, monitor_index)
-            .or_else(|_| spawn_gdigrab_fallback(&raw_video_path, w, h, fps, bitrate_k, encoder))
+        let child = spawn_video_capture(&raw_video_path, &effective.video, encoder, monitor_index)
+            .or_else(|_| spawn_gdigrab_fallback(&raw_video_path, &effective.video, encoder))
             .map_err(|e| format!("启动视频捕获失败: {e}"))?;
 
         let want_sys = effective.audio.game.is_enabled() || effective.audio.system.is_enabled();
-        let want_mic = effective.audio.mic.is_enabled();
+        let want_mic = effective.audio.mic.is_enabled() && effective.audio.mic_mode != MicMode::Muted;
+        let mic_ptt = if effective.audio.mic_mode == MicMode::PushToTalk {
+            Some(ptt_active)
+        } else {
+            None
+        };
 
         let sys_audio = if want_sys {
             let wav = clip_dir.join("clip_game.wav");
@@ -212,6 +224,8 @@ impl ActiveRecording {
                 WasapiSource::SystemLoopback,
                 effective.audio.output_device_id.clone(),
                 wav,
+                None,
+                effective.audio.game_gain_pct,
                 None,
             ) {
                 Ok(h) => Some(h),
@@ -231,6 +245,8 @@ impl ActiveRecording {
                 effective.audio.input_device_id.clone(),
                 wav,
                 Some(mic_muted),
+                effective.audio.mic_gain_pct,
+                mic_ptt,
             ) {
                 Ok(h) => Some(h),
                 Err(err) => {
@@ -305,6 +321,7 @@ impl ActiveRecording {
                 sys_wav.as_deref().filter(|_| embed_sys),
                 mic_wav.as_deref().filter(|_| embed_mic),
                 &final_video,
+                routing.audio_bitrate_kbps,
             )?;
             let _ = fs::remove_file(&self.raw_video_path);
         }
@@ -320,7 +337,11 @@ impl ActiveRecording {
                 } else {
                     "system"
                 };
-                let out_path = transcode_wav_if_needed(wav, routing.separate_format)?;
+                let out_path = transcode_wav_if_needed(
+                    wav,
+                    routing.separate_format,
+                    routing.audio_bitrate_kbps,
+                )?;
                 separate_audio_tracks.push(AudioTrackFile {
                     source: source_name.to_string(),
                     path: out_path.to_string_lossy().to_string(),
@@ -338,7 +359,11 @@ impl ActiveRecording {
 
         if let Some(ref wav) = mic_wav {
             if routing.mic.writes_separate() {
-                let out_path = transcode_wav_if_needed(wav, routing.separate_format)?;
+                let out_path = transcode_wav_if_needed(
+                    wav,
+                    routing.separate_format,
+                    routing.audio_bitrate_kbps,
+                )?;
                 separate_audio_tracks.push(AudioTrackFile {
                     source: "mic".to_string(),
                     path: out_path.to_string_lossy().to_string(),
@@ -395,6 +420,9 @@ impl ActiveRecording {
             separate_audio_tracks,
             profile_name: self.effective.profile_name,
             size_bytes,
+            title: None,
+            tags: Vec::new(),
+            favorite: false,
         };
 
         write_clip_meta(&self.clip_dir.join("clip_meta.json"), &meta)?;
@@ -402,18 +430,59 @@ impl ActiveRecording {
     }
 }
 
+fn append_encoder_rate_args(
+    cmd: &mut Command,
+    video: &crate::config::VideoConfig,
+    encoder: &str,
+) {
+    let is_nvenc = encoder.contains("nvenc");
+    if is_nvenc {
+        let preset = match video.encoder_preset {
+            EncoderPreset::Fast => "p2",
+            EncoderPreset::Balanced => "p4",
+            EncoderPreset::Quality => "p6",
+        };
+        cmd.args(["-preset", preset]);
+        match video.rate_control {
+            RateControlMode::Cbr => {
+                let b = format!("{}k", video.bitrate_kbps);
+                cmd.args(["-rc", "cbr", "-b:v", &b, "-maxrate", &b, "-bufsize", &b]);
+            }
+            RateControlMode::Vbr => {
+                let b = format!("{}k", video.bitrate_kbps);
+                let max = format!("{}k", (video.bitrate_kbps as f64 * 1.35) as u32);
+                cmd.args(["-rc", "vbr", "-b:v", &b, "-maxrate", &max]);
+            }
+            RateControlMode::Cqp => {
+                let qp = video.cqp_level.clamp(14, 36).to_string();
+                cmd.args(["-rc", "constqp", "-qp", &qp]);
+            }
+        }
+    } else {
+        match video.rate_control {
+            RateControlMode::Cqp => {
+                let qp = video.cqp_level.clamp(14, 36).to_string();
+                cmd.args(["-crf", &qp]);
+            }
+            _ => {
+                cmd.args(["-b:v", &format!("{}k", video.bitrate_kbps)]);
+            }
+        }
+    }
+}
+
 fn spawn_video_capture(
     out_path: &Path,
-    width: u32,
-    height: u32,
-    fps: u32,
-    bitrate_k: u32,
+    video: &crate::config::VideoConfig,
     encoder: &str,
     monitor_index: usize,
 ) -> Result<Child, String> {
+    let (width, height) = video.resolution.dimensions();
+    let fps = video.fps.clamp(30, 120);
+    let draw_mouse = if video.draw_mouse { 1 } else { 0 };
     let mut cmd = ffmpeg_cmd();
     let filter = format!(
-        "ddagrab=output_idx={monitor_index}:framerate={fps}:draw_mouse=1,hwdownload,format=bgra,scale={width}:{height}:flags=fast_bilinear,format=yuv420p"
+        "ddagrab=output_idx={monitor_index}:framerate={fps}:draw_mouse={draw_mouse},hwdownload,format=bgra,scale={width}:{height}:flags=fast_bilinear,format=yuv420p"
     );
     cmd.args([
         "-y",
@@ -426,8 +495,9 @@ fn spawn_video_capture(
         &filter,
         "-c:v",
         encoder,
-        "-b:v",
-        &format!("{bitrate_k}k"),
+    ]);
+    append_encoder_rate_args(&mut cmd, video, encoder);
+    cmd.args([
         "-g",
         &format!("{}", fps * 2),
         "-movflags",
@@ -439,12 +509,12 @@ fn spawn_video_capture(
 
 fn spawn_gdigrab_fallback(
     out_path: &Path,
-    width: u32,
-    height: u32,
-    fps: u32,
-    bitrate_k: u32,
+    video: &crate::config::VideoConfig,
     encoder: &str,
 ) -> Result<Child, String> {
+    let (width, height) = video.resolution.dimensions();
+    let fps = video.fps.clamp(30, 120);
+    let draw_mouse = if video.draw_mouse { "1" } else { "0" };
     let mut cmd = ffmpeg_cmd();
     cmd.args([
         "-y",
@@ -453,6 +523,8 @@ fn spawn_gdigrab_fallback(
         "error",
         "-f",
         "gdigrab",
+        "-draw_mouse",
+        draw_mouse,
         "-framerate",
         &fps.to_string(),
         "-i",
@@ -461,8 +533,9 @@ fn spawn_gdigrab_fallback(
         &format!("scale={width}:{height},format=yuv420p"),
         "-c:v",
         encoder,
-        "-b:v",
-        &format!("{bitrate_k}k"),
+    ]);
+    append_encoder_rate_args(&mut cmd, video, encoder);
+    cmd.args([
         "-g",
         &format!("{}", fps * 2),
         "-movflags",
@@ -477,7 +550,9 @@ fn mux_video_and_embedded_audio(
     sys_wav: Option<&Path>,
     mic_wav: Option<&Path>,
     out_video: &Path,
+    audio_bitrate_kbps: u32,
 ) -> Result<(), String> {
+    let ab = format!("{}k", audio_bitrate_kbps);
     let mut cmd = ffmpeg_cmd();
     cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
         .arg(raw_video);
@@ -500,7 +575,7 @@ fn mux_video_and_embedded_audio(
                     "-c:a",
                     "aac",
                     "-b:a",
-                    "192k",
+                    &ab,
                 ]);
         }
         (Some(one), None) | (None, Some(one)) => {
@@ -514,7 +589,7 @@ fn mux_video_and_embedded_audio(
                 "-c:a",
                 "aac",
                 "-b:a",
-                "192k",
+                &ab,
             ]);
         }
         (None, None) => {
@@ -562,6 +637,7 @@ impl ActiveReplayBuffer {
         effective: EffectiveSessionConfig,
         caps: &EncoderCapabilities,
         monitor_index: usize,
+        ptt_active: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         let session_dir = Path::new(cache_dir).join("replay_live");
         let _ = fs::remove_dir_all(&session_dir);
@@ -569,13 +645,13 @@ impl ActiveReplayBuffer {
 
         let (w, h) = effective.video.resolution.dimensions();
         let fps = effective.video.fps.clamp(30, 120);
-        let bitrate_k = effective.video.bitrate_kbps;
+        let draw_mouse = if effective.video.draw_mouse { 1 } else { 0 };
         let encoder = pick_video_encoder(effective.video.codec, caps);
         let segment_secs = 2u32;
         let seg_pattern = session_dir.join("seg_%06d.ts");
 
         let filter = format!(
-            "ddagrab=output_idx={monitor_index}:framerate={fps}:draw_mouse=1,hwdownload,format=bgra,scale={width}:{height}:flags=fast_bilinear,format=yuv420p",
+            "ddagrab=output_idx={monitor_index}:framerate={fps}:draw_mouse={draw_mouse},hwdownload,format=bgra,scale={width}:{height}:flags=fast_bilinear,format=yuv420p",
             width = w,
             height = h
         );
@@ -592,8 +668,9 @@ impl ActiveReplayBuffer {
             &filter,
             "-c:v",
             encoder,
-            "-b:v",
-            &format!("{bitrate_k}k"),
+        ]);
+        append_encoder_rate_args(&mut cmd, &effective.video, encoder);
+        cmd.args([
             "-g",
             &format!("{}", fps * segment_secs),
             "-f",
@@ -608,7 +685,12 @@ impl ActiveReplayBuffer {
         let video_child = cmd.spawn().map_err(|e| format!("启动即时回放失败: {e}"))?;
 
         let want_sys = effective.audio.game.is_enabled() || effective.audio.system.is_enabled();
-        let want_mic = effective.audio.mic.is_enabled();
+        let want_mic = effective.audio.mic.is_enabled() && effective.audio.mic_mode != MicMode::Muted;
+        let mic_ptt = if effective.audio.mic_mode == MicMode::PushToTalk {
+            Some(ptt_active)
+        } else {
+            None
+        };
 
         let (sys_audio_path, sys_audio) = if want_sys {
             let wav = session_dir.join("replay_game.wav");
@@ -616,6 +698,8 @@ impl ActiveReplayBuffer {
                 WasapiSource::SystemLoopback,
                 effective.audio.output_device_id.clone(),
                 wav.clone(),
+                None,
+                effective.audio.game_gain_pct,
                 None,
             ) {
                 Ok(h) => (Some(wav), Some(h)),
@@ -635,6 +719,8 @@ impl ActiveReplayBuffer {
                 effective.audio.input_device_id.clone(),
                 wav.clone(),
                 None,
+                effective.audio.mic_gain_pct,
+                mic_ptt,
             ) {
                 Ok(h) => (Some(wav), Some(h)),
                 Err(err) => {
@@ -727,8 +813,14 @@ impl ActiveReplayBuffer {
         bm
     }
 
-    /// Atomically snapshot the latest segments and stream-copy into a playable MP4/MKV clip bundle!
-    pub fn save_replay(&self, output_dir: &str) -> Result<ClipMetadata, String> {
+    /// Atomically snapshot the latest segments (or trailing `last_seconds`) and stream-copy
+    /// into a playable MP4/MKV clip bundle!
+    pub fn save_replay(
+        &self,
+        output_dir: &str,
+        naming_template: &str,
+        last_seconds: Option<u32>,
+    ) -> Result<ClipMetadata, String> {
         let mut segs = list_ts_segments(&self.session_dir);
         // Drop the very last segment if still being actively written.
         if segs.len() > 1 {
@@ -737,8 +829,18 @@ impl ActiveReplayBuffer {
         if segs.is_empty() {
             return Err("当前回放缓冲区尚无完整分片，请等待 2~4 秒后再保存".to_string());
         }
+        if let Some(secs) = last_seconds {
+            let keep = (secs / self.segment_secs).max(1) as usize;
+            if segs.len() > keep {
+                let start = segs.len() - keep;
+                segs = segs.split_off(start);
+            }
+        }
 
-        let clip_dir = allocate_clip_directory(output_dir, &self.game_name)?;
+        let (w, h) = self.effective.video.resolution.dimensions();
+        let folder_name =
+            render_naming_template(naming_template, &self.game_name, w, h, self.effective.video.fps);
+        let clip_dir = allocate_clip_directory_named(output_dir, &self.game_name, &folder_name)?;
         let concat_list = clip_dir.join("concat.txt");
         let mut list_file =
             File::create(&concat_list).map_err(|e| format!("创建拼接清单失败: {e}"))?;
@@ -820,6 +922,7 @@ impl ActiveReplayBuffer {
                 sys_wav.as_deref().filter(|_| embed_sys),
                 mic_wav.as_deref().filter(|_| embed_mic),
                 &final_video,
+                routing.audio_bitrate_kbps,
             )?;
             let _ = fs::remove_file(&raw_video);
         }
@@ -833,7 +936,11 @@ impl ActiveReplayBuffer {
                 } else {
                     "system"
                 };
-                let out_path = transcode_wav_if_needed(wav, routing.separate_format)?;
+                let out_path = transcode_wav_if_needed(
+                    wav,
+                    routing.separate_format,
+                    routing.audio_bitrate_kbps,
+                )?;
                 separate_audio_tracks.push(AudioTrackFile {
                     source: source_name.to_string(),
                     path: out_path.to_string_lossy().to_string(),
@@ -850,7 +957,11 @@ impl ActiveReplayBuffer {
         }
         if let Some(ref wav) = mic_wav {
             if routing.mic.writes_separate() {
-                let out_path = transcode_wav_if_needed(wav, routing.separate_format)?;
+                let out_path = transcode_wav_if_needed(
+                    wav,
+                    routing.separate_format,
+                    routing.audio_bitrate_kbps,
+                )?;
                 separate_audio_tracks.push(AudioTrackFile {
                     source: "mic".to_string(),
                     path: out_path.to_string_lossy().to_string(),
@@ -906,6 +1017,9 @@ impl ActiveReplayBuffer {
             separate_audio_tracks,
             profile_name: self.effective.profile_name.clone(),
             size_bytes,
+            title: None,
+            tags: Vec::new(),
+            favorite: false,
         };
 
         write_clip_meta(&clip_dir.join("clip_meta.json"), &meta)?;
@@ -1062,6 +1176,9 @@ pub fn trim_clip_bundle(
         separate_audio_tracks: trimmed_tracks,
         profile_name: format!("{} (裁剪)", src.profile_name),
         size_bytes,
+        title: src.title.map(|t| format!("{t} (裁剪)")),
+        tags: src.tags,
+        favorite: false,
     };
 
     write_clip_meta(&clip_dir.join("clip_meta.json"), &meta)?;
@@ -1122,10 +1239,12 @@ mod tests {
 
         let mut rec = ActiveRecording::start(
             tmp.path().to_str().unwrap(),
+            "{game}_{date}_{time}",
             "桌面测试".into(),
             None,
             eff,
             &caps,
+            Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
             0,
         )
@@ -1173,10 +1292,12 @@ mod tests {
 
         let rec = ActiveRecording::start(
             tmp.path().to_str().unwrap(),
+            "{game}_{date}_{time}",
             "音频测试".into(),
             None,
             eff,
             &caps,
+            Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
             0,
         )

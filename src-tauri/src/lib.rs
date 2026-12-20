@@ -26,6 +26,8 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         open_txt,
         replay_txt,
         save_replay_txt,
+        save_30_txt,
+        save_60_txt,
         record_txt,
         shot_txt,
         bm_txt,
@@ -36,7 +38,9 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         (
             "Open Console",
             if replay_on { "Pause Instant Replay" } else { "Start Instant Replay" },
-            "Save Replay Now",
+            "Save Full Replay",
+            "Save Last 30s",
+            "Save Last 1 min",
             if record_on { "Stop Recording Now" } else { "Start Recording" },
             "Screenshot Now",
             "Add Bookmark",
@@ -48,7 +52,9 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         (
             "打开控制台",
             if replay_on { "暂停即时回放" } else { "开启即时回放" },
-            "保存当前回放",
+            "保存完整回放",
+            "保存最近 30 秒",
+            "保存最近 1 分钟",
             if record_on { "立即停止录制" } else { "开始录制" },
             "立即截图",
             "高光打点",
@@ -60,6 +66,8 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     let open_item = MenuItem::with_id(app, "open", open_txt, true, None::<&str>)?;
     let toggle_replay = MenuItem::with_id(app, "toggle_replay", replay_txt, true, None::<&str>)?;
+    let save_30_item = MenuItem::with_id(app, "save_replay_30", save_30_txt, replay_on, None::<&str>)?;
+    let save_60_item = MenuItem::with_id(app, "save_replay_60", save_60_txt, replay_on, None::<&str>)?;
     let save_replay_item = MenuItem::with_id(app, "save_replay", save_replay_txt, replay_on, None::<&str>)?;
     let toggle_record = MenuItem::with_id(app, "toggle_record", record_txt, true, None::<&str>)?;
     let screenshot = MenuItem::with_id(app, "screenshot", shot_txt, true, None::<&str>)?;
@@ -76,6 +84,8 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &open_item,
             &sep1,
             &toggle_replay,
+            &save_30_item,
+            &save_60_item,
             &save_replay_item,
             &toggle_record,
             &screenshot,
@@ -147,10 +157,25 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                         }
                     });
             }
+            "save_replay_30" => {
+                let state = app.state::<AppState>();
+                match state.save_replay_duration(Some(30)) {
+                    Ok(_) => capture::play_feedback_chime(state.config.lock().feedback.sound_enabled),
+                    Err(err) => *state.status_message.lock() = err,
+                }
+            }
+            "save_replay_60" => {
+                let state = app.state::<AppState>();
+                match state.save_replay_duration(Some(60)) {
+                    Ok(_) => capture::play_feedback_chime(state.config.lock().feedback.sound_enabled),
+                    Err(err) => *state.status_message.lock() = err,
+                }
+            }
             "save_replay" => {
                 let state = app.state::<AppState>();
-                if let Err(err) = state.save_replay() {
-                    *state.status_message.lock() = err;
+                match state.save_replay_duration(None) {
+                    Ok(_) => capture::play_feedback_chime(state.config.lock().feedback.sound_enabled),
+                    Err(err) => *state.status_message.lock() = err,
                 }
             }
             "toggle_record" => {
@@ -159,11 +184,28 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             }
             "screenshot" => {
                 let state = app.state::<AppState>();
-                let out_dir = state.config.lock().storage.output_dir.clone();
-                let game_name = state.active_game_name.lock().clone();
-                if let Ok(path) = capture::capture_screenshot_png(&out_dir, &game_name) {
-                    *state.last_screenshot_path.lock() = Some(path.clone());
-                    *state.status_message.lock() = format!("截图已保存：{path}");
+                let (out_dir, game_name, sc_cfg, mon, sound_on) = {
+                    let cfg = state.config.lock();
+                    let mon = state.selected_monitor(&cfg.video.target_monitor_id).cloned();
+                    (
+                        cfg.storage.output_dir.clone(),
+                        state.active_game_name.lock().clone(),
+                        cfg.screenshot.clone(),
+                        mon,
+                        cfg.feedback.sound_enabled,
+                    )
+                };
+                if let Ok(res) = capture::capture_screenshot(&out_dir, &game_name, mon.as_ref(), &sc_cfg) {
+                    if let Some(ref p) = res.path {
+                        *state.last_screenshot_path.lock() = Some(p.clone());
+                    }
+                    *state.status_message.lock() = match (res.path, res.copied_to_clipboard) {
+                        (Some(p), true) => format!("截图已保存并复制到剪贴板：{p}"),
+                        (Some(p), false) => format!("截图已保存：{p}"),
+                        (None, true) => "截图已复制到 Windows 剪贴板".to_string(),
+                        (None, false) => "截图完成".to_string(),
+                    };
+                    capture::play_feedback_chime(sound_on);
                 }
             }
             "bookmark" => {
@@ -243,16 +285,27 @@ pub fn run() {
                     };
                     let state = detector_handle.state::<AppState>();
                     let cfg = state.config.lock().clone();
-                    let matched = cfg.automation.game_rules.iter().find(|r| {
-                        r.enabled && r.exe_name.eq_ignore_ascii_case(&fg.exe_name)
-                    });
+                    let matched = if cfg.automation.rules_enabled {
+                        cfg.automation.game_rules.iter().find(|r| {
+                            r.enabled && r.exe_name.eq_ignore_ascii_case(&fg.exe_name)
+                        })
+                    } else {
+                        None
+                    };
                     if let Some(rule) = matched {
                         *state.active_game_name.lock() = rule.display_name.clone();
                         *state.active_exe_name.lock() = Some(rule.exe_name.clone());
+                        state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
                     } else if cfg.automation.auto_detect_fullscreen_games && fg.is_fullscreen_like {
                         let name = fg.exe_name.trim_end_matches(".exe").to_string();
                         *state.active_game_name.lock() = name;
                         *state.active_exe_name.lock() = Some(fg.exe_name.clone());
+                        state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
+                    } else if cfg.automation.privacy_pause_on_desktop {
+                        // Soft pause (does not clear replay cache).
+                        state.privacy_paused.store(true, std::sync::atomic::Ordering::Relaxed);
+                    } else {
+                        state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
                     }
                 })
                 .ok();
@@ -287,12 +340,19 @@ pub fn run() {
             commands::resolve_app_shortcut,
             commands::toggle_replay,
             commands::save_replay,
+            commands::save_replay_duration,
             commands::toggle_recording,
             commands::toggle_mic_mute,
             commands::take_screenshot,
             commands::add_bookmark,
             commands::list_clips,
             commands::get_clip_bookmarks,
+            commands::update_clip_info,
+            commands::batch_delete_clips_cmd,
+            commands::export_bookmarks,
+            commands::export_config_json,
+            commands::import_config_json,
+            commands::reset_config,
             commands::delete_clip,
             commands::trim_clip,
             commands::reveal_path,
