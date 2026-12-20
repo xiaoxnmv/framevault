@@ -143,8 +143,7 @@ mod tests {
             system: AudioRouteMode::Off,
             mic: AudioRouteMode::Separate,
             separate_format: SeparateAudioFormat::Wav,
-            output_device_id: None,
-            input_device_id: None,
+            ..Default::default()
         };
         let (embedded, has_mic, mic_emb) = build_audio_track_flags(&routing);
         assert!(!embedded);

@@ -4,6 +4,154 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum ThemeId {
+    WarmAmber,
+    DarkroomBlue,
+    ShadowplayGreen,
+    MonoContrast,
+}
+
+impl Default for ThemeId {
+    fn default() -> Self {
+        Self::WarmAmber
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiDensity {
+    Comfortable,
+    Compact,
+}
+
+impl Default for UiDensity {
+    fn default() -> Self {
+        Self::Comfortable
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppearanceConfig {
+    #[serde(default)]
+    pub theme: ThemeId,
+    #[serde(default)]
+    pub custom_accent_hex: Option<String>,
+    #[serde(default)]
+    pub density: UiDensity,
+}
+
+impl Default for AppearanceConfig {
+    fn default() -> Self {
+        Self {
+            theme: ThemeId::WarmAmber,
+            custom_accent_hex: None,
+            density: UiDensity::Comfortable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RateControlMode {
+    Cbr,
+    Vbr,
+    Cqp,
+}
+
+impl Default for RateControlMode {
+    fn default() -> Self {
+        Self::Vbr
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EncoderPreset {
+    Fast,
+    Balanced,
+    Quality,
+}
+
+impl Default for EncoderPreset {
+    fn default() -> Self {
+        Self::Balanced
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MicMode {
+    AlwaysOn,
+    Muted,
+    PushToTalk,
+}
+
+impl Default for MicMode {
+    fn default() -> Self {
+        Self::AlwaysOn
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenshotFormat {
+    Png,
+    Jpg,
+}
+
+impl Default for ScreenshotFormat {
+    fn default() -> Self {
+        Self::Png
+    }
+}
+
+fn default_jpg_quality() -> u8 {
+    92
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenshotConfig {
+    #[serde(default)]
+    pub format: ScreenshotFormat,
+    #[serde(default = "default_jpg_quality")]
+    pub jpg_quality: u8,
+    #[serde(default = "default_true")]
+    pub copy_to_clipboard: bool,
+}
+
+impl Default for ScreenshotConfig {
+    fn default() -> Self {
+        Self {
+            format: ScreenshotFormat::Png,
+            jpg_quality: 92,
+            copy_to_clipboard: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeedbackConfig {
+    #[serde(default = "default_true")]
+    pub sound_enabled: bool,
+    #[serde(default = "default_true")]
+    pub notify_on_save: bool,
+}
+
+impl Default for FeedbackConfig {
+    fn default() -> Self {
+        Self {
+            sound_enabled: true,
+            notify_on_save: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum VideoContainer {
     Mp4,
     Mkv,
@@ -78,6 +226,14 @@ impl SeparateAudioFormat {
     }
 }
 
+fn default_gain_pct() -> u32 {
+    100
+}
+
+fn default_audio_bitrate() -> u32 {
+    192
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioRoutingConfig {
     pub game: AudioRouteMode,
@@ -88,6 +244,14 @@ pub struct AudioRoutingConfig {
     pub output_device_id: Option<String>,
     #[serde(default)]
     pub input_device_id: Option<String>,
+    #[serde(default)]
+    pub mic_mode: MicMode,
+    #[serde(default = "default_gain_pct")]
+    pub game_gain_pct: u32,
+    #[serde(default = "default_gain_pct")]
+    pub mic_gain_pct: u32,
+    #[serde(default = "default_audio_bitrate")]
+    pub audio_bitrate_kbps: u32,
 }
 
 impl Default for AudioRoutingConfig {
@@ -99,6 +263,10 @@ impl Default for AudioRoutingConfig {
             separate_format: SeparateAudioFormat::Wav,
             output_device_id: None,
             input_device_id: None,
+            mic_mode: MicMode::AlwaysOn,
+            game_gain_pct: 100,
+            mic_gain_pct: 100,
+            audio_bitrate_kbps: 192,
         }
     }
 }
@@ -124,6 +292,10 @@ pub fn default_audio_presets() -> Vec<AudioPreset> {
                 separate_format: SeparateAudioFormat::Wav,
                 output_device_id: None,
                 input_device_id: None,
+                mic_mode: MicMode::AlwaysOn,
+                game_gain_pct: 100,
+                mic_gain_pct: 100,
+                audio_bitrate_kbps: 192,
             },
         },
         AudioPreset {
@@ -137,6 +309,10 @@ pub fn default_audio_presets() -> Vec<AudioPreset> {
                 separate_format: SeparateAudioFormat::Wav,
                 output_device_id: None,
                 input_device_id: None,
+                mic_mode: MicMode::Muted,
+                game_gain_pct: 100,
+                mic_gain_pct: 100,
+                audio_bitrate_kbps: 192,
             },
         },
         AudioPreset {
@@ -150,6 +326,10 @@ pub fn default_audio_presets() -> Vec<AudioPreset> {
                 separate_format: SeparateAudioFormat::Aac,
                 output_device_id: None,
                 input_device_id: None,
+                mic_mode: MicMode::AlwaysOn,
+                game_gain_pct: 100,
+                mic_gain_pct: 100,
+                audio_bitrate_kbps: 192,
             },
         },
         AudioPreset {
@@ -163,6 +343,10 @@ pub fn default_audio_presets() -> Vec<AudioPreset> {
                 separate_format: SeparateAudioFormat::Flac,
                 output_device_id: None,
                 input_device_id: None,
+                mic_mode: MicMode::AlwaysOn,
+                game_gain_pct: 100,
+                mic_gain_pct: 100,
+                audio_bitrate_kbps: 192,
             },
         },
     ]
@@ -203,6 +387,18 @@ pub struct GameRule {
     pub audio_preset_id: Option<String>,
     pub audio_override: Option<AudioRoutingConfig>,
     pub video_override: Option<VideoOverride>,
+    #[serde(default)]
+    pub draw_mouse_override: Option<bool>,
+    #[serde(default)]
+    pub mic_mode_override: Option<MicMode>,
+}
+
+fn default_naming_template() -> String {
+    "{game}_{date}_{time}".to_string()
+}
+
+fn default_low_disk_warn_gb() -> u32 {
+    15
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -211,6 +407,14 @@ pub struct StorageConfig {
     pub cache_dir: String,
     pub warn_on_system_drive: bool,
     pub max_cache_gb: u32,
+    #[serde(default = "default_naming_template")]
+    pub naming_template: String,
+    #[serde(default = "default_low_disk_warn_gb")]
+    pub low_disk_warn_gb: u32,
+}
+
+fn default_cqp_level() -> u32 {
+    22
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -221,6 +425,31 @@ pub struct VideoConfig {
     pub fps: u32,
     pub bitrate_kbps: u32,
     pub target_monitor_id: String,
+    #[serde(default = "default_true")]
+    pub draw_mouse: bool,
+    #[serde(default)]
+    pub rate_control: RateControlMode,
+    #[serde(default = "default_cqp_level")]
+    pub cqp_level: u32,
+    #[serde(default)]
+    pub encoder_preset: EncoderPreset,
+}
+
+impl Default for VideoConfig {
+    fn default() -> Self {
+        Self {
+            container: VideoContainer::Mp4,
+            codec: VideoCodec::H264,
+            resolution: ResolutionPreset::P1080,
+            fps: 60,
+            bitrate_kbps: 18_000,
+            target_monitor_id: "primary".to_string(),
+            draw_mouse: true,
+            rate_control: RateControlMode::Vbr,
+            cqp_level: default_cqp_level(),
+            encoder_preset: EncoderPreset::Balanced,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -231,6 +460,8 @@ pub struct ReplayConfig {
     /// 128 MB ..= 2048 MB RAM hot buffer budget before disk spill
     pub ram_budget_mb: u32,
     pub disk_spill_enabled: bool,
+    #[serde(default)]
+    pub save_last_seconds: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -240,6 +471,10 @@ pub struct AutomationConfig {
     pub destroy_webview_on_close: bool,
     pub auto_detect_fullscreen_games: bool,
     pub game_rules: Vec<GameRule>,
+    #[serde(default = "default_true")]
+    pub rules_enabled: bool,
+    #[serde(default)]
+    pub privacy_pause_on_desktop: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -250,6 +485,8 @@ pub struct HotkeyConfig {
     pub add_bookmark: String,
     pub toggle_window: String,
     pub toggle_mic_mute: String,
+    #[serde(default)]
+    pub push_to_talk: String,
 }
 
 fn default_language() -> String {
@@ -260,6 +497,12 @@ fn default_language() -> String {
 pub struct AppConfig {
     #[serde(default = "default_language")]
     pub language: String,
+    #[serde(default)]
+    pub appearance: AppearanceConfig,
+    #[serde(default)]
+    pub screenshot: ScreenshotConfig,
+    #[serde(default)]
+    pub feedback: FeedbackConfig,
     pub storage: StorageConfig,
     pub video: VideoConfig,
     pub replay: ReplayConfig,
@@ -295,11 +538,16 @@ impl Default for AppConfig {
 
         Self {
             language: default_language(),
+            appearance: AppearanceConfig::default(),
+            screenshot: ScreenshotConfig::default(),
+            feedback: FeedbackConfig::default(),
             storage: StorageConfig {
                 output_dir,
                 cache_dir,
                 warn_on_system_drive: true,
                 max_cache_gb: 40,
+                naming_template: default_naming_template(),
+                low_disk_warn_gb: default_low_disk_warn_gb(),
             },
             video: VideoConfig {
                 container: VideoContainer::Mp4,
@@ -308,12 +556,17 @@ impl Default for AppConfig {
                 fps: 60,
                 bitrate_kbps: 18_000,
                 target_monitor_id: "primary".to_string(),
+                draw_mouse: true,
+                rate_control: RateControlMode::Vbr,
+                cqp_level: default_cqp_level(),
+                encoder_preset: EncoderPreset::Balanced,
             },
             replay: ReplayConfig {
                 enabled: true,
                 duration_seconds: 300,
                 ram_budget_mb: 512,
                 disk_spill_enabled: true,
+                save_last_seconds: None,
             },
             audio: AudioRoutingConfig::default(),
             audio_presets: default_audio_presets(),
@@ -323,6 +576,8 @@ impl Default for AppConfig {
                 destroy_webview_on_close: true,
                 auto_detect_fullscreen_games: true,
                 game_rules: Vec::new(),
+                rules_enabled: true,
+                privacy_pause_on_desktop: false,
             },
             hotkeys: HotkeyConfig {
                 save_replay: "Alt+F10".to_string(),
@@ -331,6 +586,7 @@ impl Default for AppConfig {
                 add_bookmark: "Alt+F2".to_string(),
                 toggle_window: "Alt+Z".to_string(),
                 toggle_mic_mute: "Alt+M".to_string(),
+                push_to_talk: String::new(),
             },
         }
     }
@@ -340,13 +596,30 @@ impl AppConfig {
     pub fn sanitize(&mut self) {
         self.replay.duration_seconds = self.replay.duration_seconds.clamp(30, 7200);
         self.replay.ram_budget_mb = self.replay.ram_budget_mb.clamp(128, 2048);
+        self.replay.save_last_seconds = self
+            .replay
+            .save_last_seconds
+            .map(|s| s.clamp(10, self.replay.duration_seconds));
         self.storage.max_cache_gb = self.storage.max_cache_gb.clamp(2, 500);
+        self.storage.low_disk_warn_gb = self.storage.low_disk_warn_gb.clamp(1, 500);
+        if self.storage.naming_template.trim().is_empty() {
+            self.storage.naming_template = default_naming_template();
+        }
         self.video.fps = match self.video.fps {
             0..=45 => 30,
             46..=90 => 60,
             _ => 120,
         };
         self.video.bitrate_kbps = self.video.bitrate_kbps.clamp(2_000, 120_000);
+        self.video.cqp_level = self.video.cqp_level.clamp(14, 36);
+        self.audio.game_gain_pct = self.audio.game_gain_pct.clamp(0, 200);
+        self.audio.mic_gain_pct = self.audio.mic_gain_pct.clamp(0, 200);
+        self.audio.audio_bitrate_kbps = match self.audio.audio_bitrate_kbps {
+            0..=159 => 128,
+            160..=255 => 192,
+            _ => 320,
+        };
+        self.screenshot.jpg_quality = self.screenshot.jpg_quality.clamp(50, 100);
         if self.language != "zh-CN" && self.language != "en-US" {
             self.language = default_language();
         }
@@ -360,38 +633,57 @@ impl AppConfig {
         exe_name: Option<&str>,
         window_title: Option<&str>,
     ) -> EffectiveSessionConfig {
-        let matched = exe_name.and_then(|exe| {
-            let exe_lower = exe.to_ascii_lowercase();
-            self.automation.game_rules.iter().find(|r| {
-                if !r.enabled {
-                    return false;
-                }
-                let exe_match = r.exe_name.to_ascii_lowercase() == exe_lower;
-                if !exe_match {
-                    return false;
-                }
-                match (&r.window_title_contains, window_title) {
-                    (Some(needle), Some(title)) if !needle.trim().is_empty() => {
-                        title.to_ascii_lowercase().contains(&needle.to_ascii_lowercase())
+        let matched = if self.automation.rules_enabled {
+            exe_name.and_then(|exe| {
+                let exe_lower = exe.to_ascii_lowercase();
+                self.automation.game_rules.iter().find(|r| {
+                    if !r.enabled {
+                        return false;
                     }
-                    (Some(needle), None) if !needle.trim().is_empty() => false,
-                    _ => true,
-                }
+                    let exe_match = r.exe_name.to_ascii_lowercase() == exe_lower;
+                    if !exe_match {
+                        return false;
+                    }
+                    match (&r.window_title_contains, window_title) {
+                        (Some(needle), Some(title)) if !needle.trim().is_empty() => {
+                            title.to_ascii_lowercase().contains(&needle.to_ascii_lowercase())
+                        }
+                        (Some(needle), None) if !needle.trim().is_empty() => false,
+                        _ => true,
+                    }
+                })
             })
-        });
+        } else {
+            None
+        };
 
         if let Some(rule) = matched {
-            let audio = if let Some(ref ov) = rule.audio_override {
+            let mut audio = if let Some(ref ov) = rule.audio_override {
                 ov.clone()
             } else if let Some(ref pid) = rule.audio_preset_id {
                 self.audio_presets
                     .iter()
                     .find(|p| p.id == *pid)
-                    .map(|p| p.routing.clone())
+                    .map(|p| {
+                        let mut r = p.routing.clone();
+                        if r.output_device_id.is_none() {
+                            r.output_device_id = self.audio.output_device_id.clone();
+                        }
+                        if r.input_device_id.is_none() {
+                            r.input_device_id = self.audio.input_device_id.clone();
+                        }
+                        r.game_gain_pct = self.audio.game_gain_pct;
+                        r.mic_gain_pct = self.audio.mic_gain_pct;
+                        r.audio_bitrate_kbps = self.audio.audio_bitrate_kbps;
+                        r
+                    })
                     .unwrap_or_else(|| self.audio.clone())
             } else {
                 self.audio.clone()
             };
+            if let Some(mm) = rule.mic_mode_override {
+                audio.mic_mode = mm;
+            }
 
             let mut video = self.video.clone();
             if let Some(ref vo) = rule.video_override {
@@ -404,6 +696,9 @@ impl AppConfig {
                 if let Some(b) = vo.bitrate_kbps {
                     video.bitrate_kbps = b;
                 }
+            }
+            if let Some(dm) = rule.draw_mouse_override {
+                video.draw_mouse = dm;
             }
 
             EffectiveSessionConfig {
@@ -582,15 +877,37 @@ mod tests {
                 fps: Some(120),
                 bitrate_kbps: None,
             }),
+            draw_mouse_override: Some(false),
+            mic_mode_override: Some(MicMode::PushToTalk),
         });
 
         let eff = cfg.resolve_effective_config(Some("valorant-win64-shipping.exe"), Some("VALORANT"));
         assert_eq!(eff.matched_rule_id.as_deref(), Some("rule-val"));
         assert_eq!(eff.audio.game, AudioRouteMode::Embed);
         assert_eq!(eff.audio.mic, AudioRouteMode::Off);
+        assert_eq!(eff.audio.mic_mode, MicMode::PushToTalk);
         assert_eq!(eff.video.container, VideoContainer::Mkv);
         assert_eq!(eff.video.fps, 120);
+        assert!(!eff.video.draw_mouse);
         assert_eq!(eff.capture_target, CaptureTargetKind::Window);
+
+        // When global rules_enabled = false, bypass per-game rule and use global defaults.
+        cfg.automation.rules_enabled = false;
+        let bypassed = cfg.resolve_effective_config(Some("valorant-win64-shipping.exe"), Some("VALORANT"));
+        assert!(bypassed.matched_rule_id.is_none());
+        assert!(bypassed.video.draw_mouse);
+    }
+
+    #[test]
+    fn old_minimal_config_deserializes_with_new_defaults() {
+        let mut base = AppConfig::default();
+        base.appearance.theme = ThemeId::DarkroomBlue;
+        let json = serde_json::to_string(&base).unwrap();
+        let parsed: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.appearance.theme, ThemeId::DarkroomBlue);
+        assert!(parsed.screenshot.copy_to_clipboard);
+        assert_eq!(parsed.storage.naming_template, "{game}_{date}_{time}");
+        assert_eq!(parsed.storage.low_disk_warn_gb, 15);
     }
 
     #[test]

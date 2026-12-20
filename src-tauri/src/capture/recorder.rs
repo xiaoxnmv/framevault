@@ -1109,14 +1109,14 @@ mod tests {
                 fps: 30,
                 bitrate_kbps: 4_000,
                 target_monitor_id: "primary".into(),
+                ..Default::default()
             },
             audio: AudioRoutingConfig {
                 game: AudioRouteMode::Separate,
                 system: AudioRouteMode::Off,
                 mic: AudioRouteMode::Off,
                 separate_format: SeparateAudioFormat::Wav,
-                output_device_id: None,
-                input_device_id: None,
+                ..Default::default()
             },
         };
 
@@ -1160,14 +1160,14 @@ mod tests {
                 fps: 30,
                 bitrate_kbps: 4_000,
                 target_monitor_id: "primary".into(),
+                ..Default::default()
             },
             audio: AudioRoutingConfig {
                 game: AudioRouteMode::Embed,
                 system: AudioRouteMode::Embed,
                 mic: AudioRouteMode::Embed,
                 separate_format: SeparateAudioFormat::Aac,
-                output_device_id: None,
-                input_device_id: None,
+                ..Default::default()
             },
         };
 
