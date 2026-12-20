@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunningWindowInfo {
+    #[serde(default)]
+    pub hwnd: isize,
     pub pid: u32,
     pub exe_name: String,
     pub title: String,
@@ -231,6 +233,7 @@ pub fn enumerate_running_windows() -> Vec<RunningWindowInfo> {
 
         ctx.seen_pids.insert(pid);
         ctx.list.push(RunningWindowInfo {
+            hwnd: hwnd.0 as isize,
             pid,
             exe_name,
             title,

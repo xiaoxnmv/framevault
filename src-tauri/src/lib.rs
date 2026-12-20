@@ -319,6 +319,7 @@ pub fn run() {
                             *state.active_game_name.lock() = rule.display_name.clone();
                             *state.active_exe_name.lock() = Some(rule.exe_name.clone());
                             *state.active_window_title.lock() = Some(fg.title.clone());
+                            *state.active_window_hwnd.lock() = Some(fg.hwnd);
                             *state.active_monitor_override.lock() = fg.monitor_device_name.clone();
                             state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
 
@@ -367,6 +368,7 @@ pub fn run() {
                             *state.active_game_name.lock() = name;
                             *state.active_exe_name.lock() = Some(fg.exe_name.clone());
                             *state.active_window_title.lock() = Some(fg.title.clone());
+                            *state.active_window_hwnd.lock() = Some(fg.hwnd);
                             *state.active_monitor_override.lock() = fg.monitor_device_name.clone();
                             state.privacy_paused.store(false, std::sync::atomic::Ordering::Relaxed);
 
@@ -388,7 +390,7 @@ pub fn run() {
                                     refresh_tray_menu(&detector_handle);
                                 }
                             }
-                        } else {
+                        } else if !fg.exe_name.eq_ignore_ascii_case("loveop-replay.exe") {
                             // If a previous auto-started game recording is active and user left the game, stop it cleanly.
                             if auto_recorded_rule_id.is_some() && state.active_recording.lock().is_some() {
                                 auto_recorded_rule_id = None;
@@ -396,6 +398,7 @@ pub fn run() {
                                 refresh_tray_menu(&detector_handle);
                             }
                             *state.active_window_title.lock() = None;
+                            *state.active_window_hwnd.lock() = None;
                             *state.active_monitor_override.lock() = None;
                             if last_replay_key.is_some() && cfg.replay.enabled {
                                 last_replay_key = None;

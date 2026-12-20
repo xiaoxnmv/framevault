@@ -180,6 +180,7 @@ pub struct ActiveRecording {
     pub effective: EffectiveSessionConfig,
     pub started_at: Instant,
     pub video_child: Child,
+    pub wgc: Option<crate::capture::wgc::WgcCaptureHandle>,
     pub sys_audio: Option<WasapiCaptureHandle>,
     pub mic_audio: Option<WasapiCaptureHandle>,
     pub bookmarks: Vec<Bookmark>,
@@ -197,6 +198,7 @@ impl ActiveRecording {
         ptt_active: Arc<AtomicBool>,
         monitor_index: usize,
         window_title: Option<String>,
+        window_hwnd: Option<isize>,
     ) -> Result<Self, String> {
         let (w, h) = effective.video.resolution.dimensions();
         let fps = effective.video.fps.clamp(30, 120);
@@ -206,23 +208,38 @@ impl ActiveRecording {
         let raw_video_path = clip_dir.join(format!("clip_raw.{ext}"));
         let encoder = pick_video_encoder(effective.video.codec, caps);
 
-        // If Window capture target is selected and we have a concrete window title, try gdigrab on that window first.
+        // If Window capture target is selected, prefer native Windows Graphics Capture (WGC) on HWND,
+        // then gdigrab on title, then ddagrab on monitor.
         let mut child_opt = None;
+        let mut wgc_handle = None;
         if effective.capture_target == crate::config::CaptureTargetKind::Window {
-            if let Some(ref title) = window_title {
-                let trimmed = title.trim();
-                if !trimmed.is_empty() {
-                    if let Ok(mut c) = spawn_gdigrab_fallback(
-                        &raw_video_path,
-                        &effective.video,
-                        encoder,
-                        &format!("title={trimmed}"),
-                    ) {
-                        std::thread::sleep(Duration::from_millis(120));
-                        if matches!(c.try_wait(), Ok(None)) {
-                            child_opt = Some(c);
-                        } else {
-                            let _ = c.kill();
+            if let Some(hwnd) = window_hwnd.filter(|&h| h != 0) {
+                match spawn_wgc_recording(&raw_video_path, &effective.video, encoder, hwnd) {
+                    Ok((c, wgc)) => {
+                        child_opt = Some(c);
+                        wgc_handle = Some(wgc);
+                    }
+                    Err(err) => {
+                        tracing::warn!("WGC 窗口录制启动失败，回退至 gdigrab/ddagrab: {err}");
+                    }
+                }
+            }
+            if child_opt.is_none() {
+                if let Some(ref title) = window_title {
+                    let trimmed = title.trim();
+                    if !trimmed.is_empty() {
+                        if let Ok(mut c) = spawn_gdigrab_fallback(
+                            &raw_video_path,
+                            &effective.video,
+                            encoder,
+                            &format!("title={trimmed}"),
+                        ) {
+                            std::thread::sleep(Duration::from_millis(120));
+                            if matches!(c.try_wait(), Ok(None)) {
+                                child_opt = Some(c);
+                            } else {
+                                let _ = c.kill();
+                            }
                         }
                     }
                 }
@@ -293,6 +310,7 @@ impl ActiveRecording {
             effective,
             started_at: Instant::now(),
             video_child: child,
+            wgc: wgc_handle,
             sys_audio,
             mic_audio,
             bookmarks: Vec::new(),
@@ -313,8 +331,11 @@ impl ActiveRecording {
         bm
     }
 
-    pub fn stop(self) -> Result<ClipMetadata, String> {
+    pub fn stop(mut self) -> Result<ClipMetadata, String> {
         let elapsed_ms = self.started_at.elapsed().as_millis() as u64;
+        if let Some(wgc) = self.wgc.take() {
+            wgc.stop();
+        }
         graceful_stop_ffmpeg(self.video_child);
 
         let sys_wav = self.sys_audio.and_then(|h| {
@@ -572,6 +593,133 @@ fn spawn_gdigrab_fallback(
     cmd.spawn().map_err(|e| e.to_string())
 }
 
+#[cfg(windows)]
+fn spawn_wgc_recording(
+    out_path: &Path,
+    video: &crate::config::VideoConfig,
+    encoder: &str,
+    hwnd: isize,
+) -> Result<(Child, crate::capture::wgc::WgcCaptureHandle), String> {
+    let prep = crate::capture::wgc::prepare_window_capture(hwnd)?;
+    let (width, height) = video.resolution.dimensions();
+    let fps = video.fps.clamp(30, 120);
+    let mut cmd = ffmpeg_cmd();
+    cmd.stdin(Stdio::piped()).args([
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "bgra",
+        "-video_size",
+        &format!("{}x{}", prep.width, prep.height),
+        "-framerate",
+        &fps.to_string(),
+        "-i",
+        "pipe:0",
+        "-vf",
+        &format!("scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p"),
+        "-c:v",
+        encoder,
+    ]);
+    append_encoder_rate_args(&mut cmd, video, encoder);
+    cmd.args(["-g", &format!("{}", fps * 2), "-movflags", "+faststart"])
+        .arg(out_path);
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "无法获取 FFmpeg stdin".to_string())?;
+    match prep.start(fps, video.draw_mouse, stdin) {
+        Ok(wgc) => Ok((child, wgc)),
+        Err(e) => {
+            let _ = child.kill();
+            Err(e)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn spawn_wgc_recording(
+    _out_path: &Path,
+    _video: &crate::config::VideoConfig,
+    _encoder: &str,
+    _hwnd: isize,
+) -> Result<(Child, crate::capture::wgc::WgcCaptureHandle), String> {
+    Err("仅支持 Windows".to_string())
+}
+
+#[cfg(windows)]
+fn spawn_wgc_replay(
+    seg_pattern: &Path,
+    segment_secs: u32,
+    video: &crate::config::VideoConfig,
+    encoder: &str,
+    hwnd: isize,
+) -> Result<(Child, crate::capture::wgc::WgcCaptureHandle), String> {
+    let prep = crate::capture::wgc::prepare_window_capture(hwnd)?;
+    let (width, height) = video.resolution.dimensions();
+    let fps = video.fps.clamp(30, 120);
+    let mut cmd = ffmpeg_cmd();
+    cmd.stdin(Stdio::piped()).args([
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "bgra",
+        "-video_size",
+        &format!("{}x{}", prep.width, prep.height),
+        "-framerate",
+        &fps.to_string(),
+        "-i",
+        "pipe:0",
+        "-vf",
+        &format!("scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p"),
+        "-c:v",
+        encoder,
+    ]);
+    append_encoder_rate_args(&mut cmd, video, encoder);
+    cmd.args([
+        "-g",
+        &format!("{}", fps * segment_secs),
+        "-f",
+        "segment",
+        "-segment_time",
+        &segment_secs.to_string(),
+        "-reset_timestamps",
+        "1",
+    ])
+    .arg(seg_pattern);
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "无法获取 FFmpeg stdin".to_string())?;
+    match prep.start(fps, video.draw_mouse, stdin) {
+        Ok(wgc) => Ok((child, wgc)),
+        Err(e) => {
+            let _ = child.kill();
+            Err(e)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn spawn_wgc_replay(
+    _seg_pattern: &Path,
+    _segment_secs: u32,
+    _video: &crate::config::VideoConfig,
+    _encoder: &str,
+    _hwnd: isize,
+) -> Result<(Child, crate::capture::wgc::WgcCaptureHandle), String> {
+    Err("仅支持 Windows".to_string())
+}
+
 fn mux_video_and_embedded_audio(
     raw_video: &Path,
     sys_wav: Option<&Path>,
@@ -644,6 +792,7 @@ pub struct ActiveReplayBuffer {
     pub exe_name: Option<String>,
     pub effective: EffectiveSessionConfig,
     pub video_child: Child,
+    pub wgc: Option<crate::capture::wgc::WgcCaptureHandle>,
     pub sys_audio_path: Option<PathBuf>,
     pub mic_audio_path: Option<PathBuf>,
     sys_audio: MutexOptionWasapi,
@@ -666,6 +815,7 @@ impl ActiveReplayBuffer {
         monitor_index: usize,
         ptt_active: Arc<AtomicBool>,
         window_title: Option<String>,
+        window_hwnd: Option<isize>,
     ) -> Result<Self, String> {
         let session_dir = Path::new(cache_dir).join("replay_live");
         let _ = fs::remove_dir_all(&session_dir);
@@ -679,48 +829,62 @@ impl ActiveReplayBuffer {
         let seg_pattern = session_dir.join("seg_%06d.ts");
 
         let mut video_child_opt = None;
+        let mut wgc_handle = None;
         if effective.capture_target == crate::config::CaptureTargetKind::Window {
-            if let Some(ref title) = window_title {
-                let trimmed = title.trim();
-                if !trimmed.is_empty() {
-                    let mut win_cmd = ffmpeg_cmd();
-                    win_cmd.args([
-                        "-y",
-                        "-hide_banner",
-                        "-loglevel",
-                        "error",
-                        "-f",
-                        "gdigrab",
-                        "-draw_mouse",
-                        &draw_mouse.to_string(),
-                        "-framerate",
-                        &fps.to_string(),
-                        "-i",
-                        &format!("title={trimmed}"),
-                        "-vf",
-                        &format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p"),
-                        "-c:v",
-                        encoder,
-                    ]);
-                    append_encoder_rate_args(&mut win_cmd, &effective.video, encoder);
-                    win_cmd
-                        .args([
-                            "-g",
-                            &format!("{}", fps * segment_secs),
+            if let Some(hwnd) = window_hwnd.filter(|&h| h != 0) {
+                match spawn_wgc_replay(&seg_pattern, segment_secs, &effective.video, encoder, hwnd) {
+                    Ok((c, wgc)) => {
+                        video_child_opt = Some(c);
+                        wgc_handle = Some(wgc);
+                    }
+                    Err(err) => {
+                        tracing::warn!("WGC 即时回放启动失败，回退至 gdigrab/ddagrab: {err}");
+                    }
+                }
+            }
+            if video_child_opt.is_none() {
+                if let Some(ref title) = window_title {
+                    let trimmed = title.trim();
+                    if !trimmed.is_empty() {
+                        let mut win_cmd = ffmpeg_cmd();
+                        win_cmd.args([
+                            "-y",
+                            "-hide_banner",
+                            "-loglevel",
+                            "error",
                             "-f",
-                            "segment",
-                            "-segment_time",
-                            &segment_secs.to_string(),
-                            "-reset_timestamps",
-                            "1",
-                        ])
-                        .arg(&seg_pattern);
-                    if let Ok(mut c) = win_cmd.spawn() {
-                        std::thread::sleep(Duration::from_millis(120));
-                        if matches!(c.try_wait(), Ok(None)) {
-                            video_child_opt = Some(c);
-                        } else {
-                            let _ = c.kill();
+                            "gdigrab",
+                            "-draw_mouse",
+                            &draw_mouse.to_string(),
+                            "-framerate",
+                            &fps.to_string(),
+                            "-i",
+                            &format!("title={trimmed}"),
+                            "-vf",
+                            &format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p"),
+                            "-c:v",
+                            encoder,
+                        ]);
+                        append_encoder_rate_args(&mut win_cmd, &effective.video, encoder);
+                        win_cmd
+                            .args([
+                                "-g",
+                                &format!("{}", fps * segment_secs),
+                                "-f",
+                                "segment",
+                                "-segment_time",
+                                &segment_secs.to_string(),
+                                "-reset_timestamps",
+                                "1",
+                            ])
+                            .arg(&seg_pattern);
+                        if let Ok(mut c) = win_cmd.spawn() {
+                            std::thread::sleep(Duration::from_millis(120));
+                            if matches!(c.try_wait(), Ok(None)) {
+                                video_child_opt = Some(c);
+                            } else {
+                                let _ = c.kill();
+                            }
                         }
                     }
                 }
@@ -843,6 +1007,7 @@ impl ActiveReplayBuffer {
             exe_name,
             effective,
             video_child,
+            wgc: wgc_handle,
             sys_audio_path,
             mic_audio_path,
             sys_audio: parking_lot::Mutex::new(sys_audio),
@@ -895,8 +1060,60 @@ impl ActiveReplayBuffer {
         bm
     }
 
+    pub fn clone_save_context(&self) -> ReplaySaveContext {
+        ReplaySaveContext {
+            session_dir: self.session_dir.clone(),
+            segment_secs: self.segment_secs,
+            game_name: self.game_name.clone(),
+            exe_name: self.exe_name.clone(),
+            effective: self.effective.clone(),
+            sys_audio_path: self.sys_audio_path.clone(),
+            mic_audio_path: self.mic_audio_path.clone(),
+            bookmarks: self.bookmarks.clone(),
+        }
+    }
+
     /// Atomically snapshot the latest segments (or trailing `last_seconds`) and stream-copy
     /// into a playable MP4/MKV clip bundle!
+    pub fn save_replay(
+        &self,
+        output_dir: &str,
+        naming_template: &str,
+        last_seconds: Option<u32>,
+    ) -> Result<ClipMetadata, String> {
+        self.clone_save_context()
+            .save_replay(output_dir, naming_template, last_seconds)
+    }
+
+    pub fn stop(mut self) {
+        self.cleaner_stop.store(true, Ordering::SeqCst);
+        if let Some(h) = self.sys_audio.lock().take() {
+            let _ = h.stop();
+        }
+        if let Some(h) = self.mic_audio.lock().take() {
+            let _ = h.stop();
+        }
+        if let Some(wgc) = self.wgc.take() {
+            wgc.stop();
+        }
+        graceful_stop_ffmpeg(self.video_child);
+        let _ = fs::remove_dir_all(&self.session_dir);
+    }
+}
+
+#[derive(Clone)]
+pub struct ReplaySaveContext {
+    pub session_dir: PathBuf,
+    pub segment_secs: u32,
+    pub game_name: String,
+    pub exe_name: Option<String>,
+    pub effective: EffectiveSessionConfig,
+    pub sys_audio_path: Option<PathBuf>,
+    pub mic_audio_path: Option<PathBuf>,
+    pub bookmarks: Vec<Bookmark>,
+}
+
+impl ReplaySaveContext {
     pub fn save_replay(
         &self,
         output_dir: &str,
@@ -994,8 +1211,14 @@ impl ActiveReplayBuffer {
             }
         };
 
-        let sys_wav = slice_audio(self.sys_audio_path.as_ref(), "clip_game.wav");
-        let mic_wav = slice_audio(self.mic_audio_path.as_ref(), "clip_mic.wav");
+        let (sys_wav, mic_wav) = std::thread::scope(|s| {
+            let h_sys = s.spawn(|| slice_audio(self.sys_audio_path.as_ref(), "clip_game.wav"));
+            let h_mic = s.spawn(|| slice_audio(self.mic_audio_path.as_ref(), "clip_mic.wav"));
+            (
+                h_sys.join().ok().flatten(),
+                h_mic.join().ok().flatten(),
+            )
+        });
         let routing = &self.effective.audio;
 
         let embed_sys = (routing.game.embeds_in_video() || routing.system.embeds_in_video())
@@ -1113,18 +1336,6 @@ impl ActiveReplayBuffer {
 
         write_clip_meta(&clip_dir.join("clip_meta.json"), &meta)?;
         Ok(meta)
-    }
-
-    pub fn stop(self) {
-        self.cleaner_stop.store(true, Ordering::SeqCst);
-        if let Some(h) = self.sys_audio.lock().take() {
-            let _ = h.stop();
-        }
-        if let Some(h) = self.mic_audio.lock().take() {
-            let _ = h.stop();
-        }
-        graceful_stop_ffmpeg(self.video_child);
-        let _ = fs::remove_dir_all(&self.session_dir);
     }
 }
 
@@ -1337,6 +1548,7 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             0,
             None,
+            None,
         )
         .expect("start recording");
 
@@ -1390,6 +1602,7 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
             0,
+            None,
             None,
         )
         .expect("start recording");

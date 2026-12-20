@@ -4,6 +4,7 @@ pub mod muxer;
 pub mod recorder;
 pub mod ring_buffer;
 pub mod wasapi;
+pub mod wgc;
 
 use crate::capture::monitor::MonitorInfo;
 use crate::config::{ScreenshotConfig, ScreenshotFormat, ScreenshotMode};

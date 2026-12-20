@@ -50,6 +50,7 @@ pub struct AppState {
     pub active_game_name: Mutex<String>,
     pub active_exe_name: Mutex<Option<String>>,
     pub active_window_title: Mutex<Option<String>>,
+    pub active_window_hwnd: Mutex<Option<isize>>,
     pub active_monitor_override: Mutex<Option<String>>,
     pub last_screenshot_path: Mutex<Option<String>>,
     pub last_saved_clip: Mutex<Option<ClipMetadata>>,
@@ -82,6 +83,7 @@ impl AppState {
             active_game_name: Mutex::new("桌面".to_string()),
             active_exe_name: Mutex::new(None),
             active_window_title: Mutex::new(None),
+            active_window_hwnd: Mutex::new(None),
             active_monitor_override: Mutex::new(None),
             last_screenshot_path: Mutex::new(None),
             last_saved_clip: Mutex::new(None),
@@ -210,6 +212,24 @@ impl AppState {
             *self.status_message.lock() = "即时回放已停止并清理临时分片".to_string();
         } else {
             let cfg = self.config.lock().clone();
+            // If no game is currently active (e.g. user clicked Start Replay in FrameVault while
+            // the game is running in the background), resolve a running game rule automatically.
+            if self.active_window_hwnd.lock().is_none() && cfg.automation.rules_enabled {
+                let running = crate::game_detector::enumerate_running_windows();
+                if let Some((win, rule)) = running.into_iter().find_map(|w| {
+                    cfg.automation
+                        .game_rules
+                        .iter()
+                        .find(|r| r.enabled && r.exe_name.eq_ignore_ascii_case(&w.exe_name))
+                        .map(|r| (w, r.clone()))
+                }) {
+                    *self.active_game_name.lock() = rule.display_name.clone();
+                    *self.active_exe_name.lock() = Some(rule.exe_name.clone());
+                    *self.active_window_title.lock() = Some(win.title.clone());
+                    *self.active_window_hwnd.lock() = Some(win.hwnd);
+                    *self.active_monitor_override.lock() = win.monitor_device_name.clone();
+                }
+            }
             let game_name = self.active_game_name.lock().clone();
             let exe_name = self.active_exe_name.lock().clone();
             let effective = cfg.resolve_effective_config(exe_name.as_deref(), None);
@@ -220,6 +240,7 @@ impl AppState {
                 .unwrap_or_else(|| effective.video.target_monitor_id.clone());
             let mon_idx = self.resolve_monitor_index(&mon_id);
             let window_title = self.active_window_title.lock().clone();
+            let window_hwnd = *self.active_window_hwnd.lock();
             match ActiveReplayBuffer::start(
                 &cfg.storage.cache_dir,
                 cfg.replay.duration_seconds,
@@ -230,6 +251,7 @@ impl AppState {
                 mon_idx,
                 Arc::clone(&self.ptt_active),
                 window_title,
+                window_hwnd,
             ) {
                 Ok(replay) => {
                     *self.active_replay.lock() = Some(replay);
@@ -256,12 +278,15 @@ impl AppState {
             let cfg = self.config.lock();
             (cfg.storage.output_dir.clone(), cfg.storage.naming_template.clone())
         };
-        let replay_guard = self.active_replay.lock();
-        let Some(ref replay) = *replay_guard else {
-            return Err("即时回放未运行，无法保存".to_string());
+        let save_ctx = {
+            let replay_guard = self.active_replay.lock();
+            let Some(ref replay) = *replay_guard else {
+                return Err("即时回放未运行，无法保存".to_string());
+            };
+            replay.clone_save_context()
         };
-        let meta = replay.save_replay(&out_dir, &template, last_seconds)?;
-        drop(replay_guard);
+        *self.status_message.lock() = "正在后台导出即时回放...".to_string();
+        let meta = save_ctx.save_replay(&out_dir, &template, last_seconds)?;
         *self.last_saved_clip.lock() = Some(meta.clone());
         *self.status_message.lock() = format!("已保存即时回放：{}", meta.video_path);
         Ok(meta)
@@ -298,6 +323,7 @@ impl AppState {
                 .unwrap_or_else(|| effective.video.target_monitor_id.clone());
             let mon_idx = self.resolve_monitor_index(&mon_id);
             let window_title = self.active_window_title.lock().clone();
+            let window_hwnd = *self.active_window_hwnd.lock();
             match ActiveRecording::start(
                 &cfg.storage.output_dir,
                 &cfg.storage.naming_template,
@@ -309,6 +335,7 @@ impl AppState {
                 Arc::clone(&self.ptt_active),
                 mon_idx,
                 window_title,
+                window_hwnd,
             ) {
                 Ok(rec) => {
                     *self.status_message.lock() = format!(
