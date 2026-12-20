@@ -11,7 +11,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { useI18n } from "../i18n";
 import type {
@@ -310,9 +310,34 @@ export function SettingsPage({
   const [newPresetName, setNewPresetName] = useState("");
   const [configNotice, setConfigNotice] = useState<string | null>(null);
 
+  const isFirstRender = useRef(true);
+  const lastSavedJson = useRef(JSON.stringify(config));
+
   useEffect(() => {
     setDraft(config);
+    lastSavedJson.current = JSON.stringify(config);
   }, [config]);
+
+  // Auto-save configuration changes smoothly after 450ms debounce (no need to click Save manually).
+  useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
+    }
+    const serialized = JSON.stringify(draft);
+    if (serialized === lastSavedJson.current) return;
+    const timer = window.setTimeout(async () => {
+      try {
+        await onSave(draft);
+        lastSavedJson.current = serialized;
+        setSavedNotice(isEn ? "Auto-saved" : "已自动保存");
+        window.setTimeout(() => setSavedNotice(null), 1500);
+      } catch {
+        // Leave notice clean; user can retry via manual Save button.
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [draft, isEn, onSave]);
 
   useEffect(() => {
     setTab(initialTab);
