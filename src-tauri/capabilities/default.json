@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for LoveOp Replay main window",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "autostart:default",
+    "dialog:default",
+    "global-shortcut:default"
+  ]
+}
