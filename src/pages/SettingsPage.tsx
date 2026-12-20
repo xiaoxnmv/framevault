@@ -238,7 +238,7 @@ function SliderNumberControl({
         onChange={(e) => onChange(Number(e.target.value))}
         className="flex-1 accent-desk-accent cursor-pointer"
       />
-      <div className="flex items-center bg-desk-bg border border-desk-border focus-within:border-desk-accent">
+      <div className="flex items-center bg-desk-bg border border-desk-border focus-within:border-desk-accent shrink-0">
         <input
           type="number"
           min={min}
@@ -250,9 +250,9 @@ function SliderNumberControl({
             if (!Number.isNaN(parsed)) onChange(parsed);
           }}
           onBlur={() => onChange(clamp(value))}
-          className="w-20 bg-transparent px-2 py-1 text-xs font-mono text-desk-text text-right outline-none"
+          className="w-16 bg-transparent px-2 py-1 text-xs font-mono text-desk-text text-right outline-none"
         />
-        <span className="pr-2 text-[11px] font-mono text-desk-dim shrink-0">
+        <span className="w-12 text-center py-1 text-[11px] font-mono text-desk-dim bg-desk-panel border-l border-desk-border shrink-0">
           {unit}
         </span>
       </div>

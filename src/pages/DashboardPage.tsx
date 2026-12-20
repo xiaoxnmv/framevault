@@ -266,7 +266,7 @@ export function DashboardPage({
 
           <label className="flex items-center gap-1.5 text-desk-muted">
             <span>{isEn ? "Bitrate" : "码率"}</span>
-            <div className="flex items-center bg-desk-bg border border-desk-border">
+            <div className="flex items-center bg-desk-bg border border-desk-border focus-within:border-desk-accent">
               <input
                 type="number"
                 min={2}
@@ -282,9 +282,11 @@ export function DashboardPage({
                     });
                   }
                 }}
-                className="w-12 bg-transparent px-1.5 py-1 text-xs font-mono text-desk-text text-right outline-none"
+                className="w-12 bg-transparent px-2 py-1 text-xs font-mono text-desk-text text-right outline-none"
               />
-              <span className="pr-1.5 text-[10px] font-mono text-desk-dim">Mbps</span>
+              <span className="px-2 py-1 text-[10px] font-mono text-desk-dim bg-desk-panel border-l border-desk-border">
+                Mbps
+              </span>
             </div>
           </label>
 
