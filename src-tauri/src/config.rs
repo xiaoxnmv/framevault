@@ -84,6 +84,10 @@ pub struct AudioRoutingConfig {
     pub system: AudioRouteMode,
     pub mic: AudioRouteMode,
     pub separate_format: SeparateAudioFormat,
+    #[serde(default)]
+    pub output_device_id: Option<String>,
+    #[serde(default)]
+    pub input_device_id: Option<String>,
 }
 
 impl Default for AudioRoutingConfig {
@@ -93,6 +97,8 @@ impl Default for AudioRoutingConfig {
             system: AudioRouteMode::Off,
             mic: AudioRouteMode::Separate,
             separate_format: SeparateAudioFormat::Wav,
+            output_device_id: None,
+            input_device_id: None,
         }
     }
 }
@@ -116,6 +122,8 @@ pub fn default_audio_presets() -> Vec<AudioPreset> {
                 system: AudioRouteMode::Off,
                 mic: AudioRouteMode::Separate,
                 separate_format: SeparateAudioFormat::Wav,
+                output_device_id: None,
+                input_device_id: None,
             },
         },
         AudioPreset {
@@ -127,6 +135,8 @@ pub fn default_audio_presets() -> Vec<AudioPreset> {
                 system: AudioRouteMode::Off,
                 mic: AudioRouteMode::Off,
                 separate_format: SeparateAudioFormat::Wav,
+                output_device_id: None,
+                input_device_id: None,
             },
         },
         AudioPreset {
@@ -138,6 +148,8 @@ pub fn default_audio_presets() -> Vec<AudioPreset> {
                 system: AudioRouteMode::Embed,
                 mic: AudioRouteMode::Embed,
                 separate_format: SeparateAudioFormat::Aac,
+                output_device_id: None,
+                input_device_id: None,
             },
         },
         AudioPreset {
@@ -149,6 +161,8 @@ pub fn default_audio_presets() -> Vec<AudioPreset> {
                 system: AudioRouteMode::Off,
                 mic: AudioRouteMode::Separate,
                 separate_format: SeparateAudioFormat::Flac,
+                output_device_id: None,
+                input_device_id: None,
             },
         },
     ]
@@ -296,7 +310,7 @@ impl Default for AppConfig {
                 target_monitor_id: "primary".to_string(),
             },
             replay: ReplayConfig {
-                enabled: false,
+                enabled: true,
                 duration_seconds: 300,
                 ram_budget_mb: 512,
                 disk_spill_enabled: true,

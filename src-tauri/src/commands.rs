@@ -2,6 +2,7 @@ use crate::app_state::{AppState, RuntimeSnapshot};
 use crate::capture::capture_screenshot_png;
 use crate::capture::muxer::ClipMetadata;
 use crate::capture::ring_buffer::Bookmark;
+use crate::capture::wasapi::{enumerate_audio_devices, AudioDeviceList};
 use crate::config::{enumerate_drives, is_system_drive_path, save_config, AppConfig, DriveInfo};
 use crate::game_detector::{
     enumerate_running_windows, resolve_app_file, ResolvedAppFile, RunningWindowInfo,
@@ -60,6 +61,11 @@ pub fn get_runtime_snapshot(state: State<'_, AppState>) -> RuntimeSnapshot {
 #[tauri::command]
 pub fn get_drives() -> Vec<DriveInfo> {
     enumerate_drives()
+}
+
+#[tauri::command]
+pub fn get_audio_devices() -> AudioDeviceList {
+    enumerate_audio_devices()
 }
 
 #[tauri::command]

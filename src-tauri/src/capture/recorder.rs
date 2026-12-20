@@ -207,14 +207,36 @@ impl ActiveRecording {
 
         let sys_audio = if want_sys {
             let wav = clip_dir.join("clip_game.wav");
-            start_wasapi_capture(WasapiSource::SystemLoopback, wav, None).ok()
+            match start_wasapi_capture(
+                WasapiSource::SystemLoopback,
+                effective.audio.output_device_id.clone(),
+                wav,
+                None,
+            ) {
+                Ok(h) => Some(h),
+                Err(err) => {
+                    tracing::warn!("系统声音捕获启动失败: {err}");
+                    None
+                }
+            }
         } else {
             None
         };
 
         let mic_audio = if want_mic {
             let wav = clip_dir.join("clip_mic.wav");
-            start_wasapi_capture(WasapiSource::Microphone, wav, Some(mic_muted)).ok()
+            match start_wasapi_capture(
+                WasapiSource::Microphone,
+                effective.audio.input_device_id.clone(),
+                wav,
+                Some(mic_muted),
+            ) {
+                Ok(h) => Some(h),
+                Err(err) => {
+                    tracing::warn!("麦克风捕获启动失败: {err}");
+                    None
+                }
+            }
         } else {
             None
         };
@@ -477,7 +499,6 @@ fn mux_video_and_embedded_audio(
                     "aac",
                     "-b:a",
                     "192k",
-                    "-shortest",
                 ]);
         }
         (Some(one), None) | (None, Some(one)) => {
@@ -492,7 +513,6 @@ fn mux_video_and_embedded_audio(
                 "aac",
                 "-b:a",
                 "192k",
-                "-shortest",
             ]);
         }
         (None, None) => {
@@ -797,6 +817,8 @@ mod tests {
                 system: AudioRouteMode::Off,
                 mic: AudioRouteMode::Off,
                 separate_format: SeparateAudioFormat::Wav,
+                output_device_id: None,
+                input_device_id: None,
             },
         };
 

@@ -8,6 +8,7 @@ import {
   MicOff,
   RotateCcw,
 } from "lucide-react";
+import { useState } from "react";
 import { AUDIO_MODE_LABEL, RESOLUTION_LABEL, formatBytes, formatDuration } from "../api/client";
 import { useI18n } from "../i18n";
 import type { AppConfig, AudioPreset, RuntimeSnapshot } from "../types/ipc";
@@ -37,7 +38,9 @@ export function DashboardPage({
   onApplyPreset,
   onOpenOutputDir,
 }: DashboardPageProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isEn = locale === "en-US";
+  const [confirmReplayOpen, setConfirmReplayOpen] = useState(false);
   const replayOn =
     snapshot.mode === "replay_active" || snapshot.mode === "replay_and_recording";
   const recordOn =
@@ -72,7 +75,7 @@ export function DashboardPage({
       {/* Primary controls */}
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-2.5">
         <button
-          onClick={onToggleReplay}
+          onClick={() => setConfirmReplayOpen(true)}
           className={`flex flex-col items-start p-3.5 border text-left ${
             replayOn
               ? "bg-desk-raised border-desk-ok text-desk-text"
@@ -298,6 +301,61 @@ export function DashboardPage({
       {snapshot.last_screenshot_path && (
         <div className="bg-desk-panel border border-desk-border px-3.5 py-2.5 text-xs font-mono text-desk-muted truncate">
           {t("dash.recentShot")}：{snapshot.last_screenshot_path}
+        </div>
+      )}
+
+      {/* Double-confirmation modal for Instant Replay ON/OFF (Save Replay needs NO confirmation) */}
+      {confirmReplayOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="bg-desk-panel border border-desk-borderStrong max-w-sm w-full p-5 space-y-4">
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-semibold text-desk-text">
+                {replayOn
+                  ? isEn
+                    ? "Confirm Pause Instant Replay"
+                    : "确认暂停即时回放"
+                  : isEn
+                    ? "Confirm Start Instant Replay"
+                    : "确认开启即时回放"}
+              </h3>
+              <p className="text-xs text-desk-muted leading-relaxed">
+                {replayOn
+                  ? isEn
+                    ? "Pausing Instant Replay will stop background buffering and clear the current rolling cache."
+                    : "暂停即时回放将停止后台缓存，并清空当前滚动分片。确定要暂停吗？"
+                  : isEn
+                    ? "Start Instant Replay now? It will stay running in the background so you can save clips anytime."
+                    : "确定要开启即时回放吗？开启后将在后台常开运行，随时可按快捷键直接保存。"}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setConfirmReplayOpen(false)}
+                className="px-3 py-1.5 text-xs bg-desk-bg hover:bg-desk-raised border border-desk-border text-desk-muted hover:text-desk-text"
+              >
+                {isEn ? "Cancel" : "取消"}
+              </button>
+              <button
+                onClick={() => {
+                  setConfirmReplayOpen(false);
+                  onToggleReplay();
+                }}
+                className={`px-3 py-1.5 text-xs font-medium border text-white ${
+                  replayOn
+                    ? "bg-desk-rec border-desk-rec hover:opacity-90"
+                    : "bg-desk-accent border-desk-accent hover:bg-desk-accentHover"
+                }`}
+              >
+                {replayOn
+                  ? isEn
+                    ? "Confirm Pause"
+                    : "确认暂停"
+                  : isEn
+                    ? "Confirm Start"
+                    : "确认开启"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

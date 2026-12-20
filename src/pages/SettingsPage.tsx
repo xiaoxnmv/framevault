@@ -16,6 +16,7 @@ import { api } from "../api/client";
 import { useI18n } from "../i18n";
 import type {
   AppConfig,
+  AudioDeviceList,
   AudioRouteMode,
   CaptureTargetKind,
   DriveInfo,
@@ -124,6 +125,10 @@ export function SettingsPage({
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [draft, setDraft] = useState<AppConfig>(config);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [audioDevices, setAudioDevices] = useState<AudioDeviceList>({
+    outputs: [],
+    inputs: [],
+  });
   const [windows, setWindows] = useState<RunningWindowInfo[]>([]);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -143,8 +148,13 @@ export function SettingsPage({
 
   useEffect(() => {
     api.getDrives().then(setDrives).catch(() => {});
+    api.getAudioDevices().then(setAudioDevices).catch(() => {});
     api.getRunningWindows().then(setWindows).catch(() => {});
   }, []);
+
+  const refreshAudioDevices = () => {
+    api.getAudioDevices().then(setAudioDevices).catch(() => {});
+  };
 
   const refreshWindows = () => {
     api.getRunningWindows().then(setWindows).catch(() => {});
@@ -539,7 +549,89 @@ export function SettingsPage({
 
         {/* AUDIO SEPARATION */}
         {tab === "audio" && (
-          <section className="bg-desk-panel border border-desk-border">
+          <div className="space-y-5">
+            <section className="bg-desk-panel border border-desk-border">
+              <div className="px-5 py-3 border-b border-desk-border flex items-center justify-between">
+                <span className="text-xs font-medium text-desk-text">
+                  {isEn ? "Audio Capture Devices" : "音频采集设备选择"}
+                </span>
+                <button
+                  onClick={refreshAudioDevices}
+                  className="flex items-center gap-1 text-[11px] text-desk-muted hover:text-desk-text"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>{t("common.refresh")}</span>
+                </button>
+              </div>
+
+              <SettingRow
+                label={isEn ? "Speaker / Output Device" : "扬声器 / 输出设备"}
+                hint={
+                  isEn
+                    ? "Device recorded for game/system loopback audio"
+                    : "选择要录制系统/游戏声音的播放设备（如耳机或扬声器）"
+                }
+              >
+                <select
+                  value={draft.audio.output_device_id ?? ""}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      audio: {
+                        ...draft.audio,
+                        output_device_id: e.target.value || null,
+                      },
+                    })
+                  }
+                  className="w-full max-w-md bg-desk-bg border border-desk-border px-2.5 py-1.5 text-xs text-desk-text outline-none"
+                >
+                  <option value="">
+                    {isEn ? "System Default Output" : "跟随系统默认扬声器"}
+                  </option>
+                  {audioDevices.outputs.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                      {d.is_default ? (isEn ? " (Default)" : "（默认）") : ""}
+                    </option>
+                  ))}
+                </select>
+              </SettingRow>
+
+              <SettingRow
+                label={isEn ? "Microphone / Input Device" : "麦克风 / 输入设备"}
+                hint={
+                  isEn
+                    ? "Pick exact microphone so audio never switches mid-recording"
+                    : "锁定要录制的麦克风，避免录制中途设备切换导致无声"
+                }
+              >
+                <select
+                  value={draft.audio.input_device_id ?? ""}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      audio: {
+                        ...draft.audio,
+                        input_device_id: e.target.value || null,
+                      },
+                    })
+                  }
+                  className="w-full max-w-md bg-desk-bg border border-desk-border px-2.5 py-1.5 text-xs text-desk-text outline-none"
+                >
+                  <option value="">
+                    {isEn ? "System Default Microphone" : "跟随系统默认麦克风"}
+                  </option>
+                  {audioDevices.inputs.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                      {d.is_default ? (isEn ? " (Default)" : "（默认）") : ""}
+                    </option>
+                  ))}
+                </select>
+              </SettingRow>
+            </section>
+
+            <section className="bg-desk-panel border border-desk-border">
             {(
               [
                 {
@@ -617,7 +709,8 @@ export function SettingsPage({
                 <option value="aac">AAC (Compact)</option>
               </select>
             </SettingRow>
-          </section>
+            </section>
+          </div>
         )}
 
         {/* REPLAY & STORAGE — BOTH SLIDER AND NUMERIC INPUT */}

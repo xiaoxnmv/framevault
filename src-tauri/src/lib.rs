@@ -107,8 +107,45 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 let _ = open_or_focus_main_window(app);
             }
             "toggle_replay" => {
-                app.state::<AppState>().toggle_replay();
-                refresh_tray_menu(app);
+                use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+                let state = app.state::<AppState>();
+                let is_running = state.active_replay.lock().is_some();
+                let is_en = state.config.lock().language == "en-US";
+                let (title, message) = if is_en {
+                    if is_running {
+                        (
+                            "Confirm Pause Instant Replay",
+                            "Are you sure you want to pause Instant Replay? The rolling replay buffer will be cleared.",
+                        )
+                    } else {
+                        (
+                            "Confirm Start Instant Replay",
+                            "Start Instant Replay now? It will keep a rolling buffer in the background.",
+                        )
+                    }
+                } else if is_running {
+                    (
+                        "确认暂停即时回放",
+                        "确定要暂停即时回放吗？当前滚动缓存分片将被清空。",
+                    )
+                } else {
+                    (
+                        "确认开启即时回放",
+                        "确定要开启即时回放吗？开启后将在后台持续滚动缓存。",
+                    )
+                };
+                let handle = app.clone();
+                app.dialog()
+                    .message(message)
+                    .title(title)
+                    .kind(MessageDialogKind::Warning)
+                    .buttons(MessageDialogButtons::OkCancel)
+                    .show(move |confirmed| {
+                        if confirmed {
+                            handle.state::<AppState>().toggle_replay();
+                            refresh_tray_menu(&handle);
+                        }
+                    });
             }
             "save_replay" => {
                 let state = app.state::<AppState>();
@@ -185,6 +222,11 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(state)
         .setup(move |app| {
+            // Instant Replay is ON by default on launch (常开).
+            let auto_start_replay = app.state::<AppState>().config.lock().replay.enabled;
+            if auto_start_replay && app.state::<AppState>().active_replay.lock().is_none() {
+                app.state::<AppState>().toggle_replay();
+            }
             setup_tray(app.handle())?;
             let hk = app.state::<AppState>().config.lock().hotkeys.clone();
             hotkeys::register_hotkeys(app.handle(), &hk);
@@ -240,6 +282,7 @@ pub fn run() {
             commands::update_config,
             commands::get_runtime_snapshot,
             commands::get_drives,
+            commands::get_audio_devices,
             commands::get_running_windows,
             commands::resolve_app_shortcut,
             commands::toggle_replay,

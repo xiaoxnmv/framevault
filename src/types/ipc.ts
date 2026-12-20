@@ -16,6 +16,19 @@ export interface AudioRoutingConfig {
   system: AudioRouteMode;
   mic: AudioRouteMode;
   separate_format: SeparateAudioFormat;
+  output_device_id: string | null;
+  input_device_id: string | null;
+}
+
+export interface AudioDeviceInfo {
+  id: string;
+  name: string;
+  is_default: boolean;
+}
+
+export interface AudioDeviceList {
+  outputs: AudioDeviceInfo[];
+  inputs: AudioDeviceInfo[];
 }
 
 export interface AudioPreset {

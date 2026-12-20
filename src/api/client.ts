@@ -1,6 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type {
   AppConfig,
+  AudioDeviceList,
   Bookmark,
   ClipMetadata,
   DriveInfo,
@@ -14,6 +15,7 @@ export const api = {
   updateConfig: (config: AppConfig) => invoke<AppConfig>("update_config", { config }),
   getSnapshot: () => invoke<RuntimeSnapshot>("get_runtime_snapshot"),
   getDrives: () => invoke<DriveInfo[]>("get_drives"),
+  getAudioDevices: () => invoke<AudioDeviceList>("get_audio_devices"),
   getRunningWindows: () => invoke<RunningWindowInfo[]>("get_running_windows"),
   resolveAppShortcut: (path: string) =>
     invoke<ResolvedAppFile>("resolve_app_shortcut", { path }),
