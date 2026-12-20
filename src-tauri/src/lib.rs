@@ -362,6 +362,15 @@ pub fn run() {
             commands::set_active_context,
             commands::minimize_to_tray_destroy_webview,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running LoveOp Replay");
+        .build(tauri::generate_context!())
+        .expect("error while building FrameVault")
+        .run(|_app_handle, event| {
+            // In Tauri v2, destroying the last WebView2 window triggers ExitRequested with code == None.
+            // Keep the native tray daemon alive unless the user explicitly clicked "Quit" (app.exit(0)).
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                if code.is_none() {
+                    api.prevent_exit();
+                }
+            }
+        });
 }
