@@ -188,6 +188,7 @@ impl ActiveRecording {
         effective: EffectiveSessionConfig,
         caps: &EncoderCapabilities,
         mic_muted: Arc<AtomicBool>,
+        monitor_index: usize,
     ) -> Result<Self, String> {
         let clip_dir = allocate_clip_directory(output_dir, &game_name)?;
         let ext = container_ext(effective.video.container);
@@ -197,8 +198,8 @@ impl ActiveRecording {
         let bitrate_k = effective.video.bitrate_kbps;
         let encoder = pick_video_encoder(effective.video.codec, caps);
 
-        // Try DXGI Desktop Duplication (ddagrab) first, fallback to gdigrab.
-        let child = spawn_video_capture(&raw_video_path, w, h, fps, bitrate_k, encoder)
+        // Try DXGI Desktop Duplication (ddagrab) on the exact selected monitor first, fallback to gdigrab.
+        let child = spawn_video_capture(&raw_video_path, w, h, fps, bitrate_k, encoder, monitor_index)
             .or_else(|_| spawn_gdigrab_fallback(&raw_video_path, w, h, fps, bitrate_k, encoder))
             .map_err(|e| format!("启动视频捕获失败: {e}"))?;
 
@@ -408,10 +409,11 @@ fn spawn_video_capture(
     fps: u32,
     bitrate_k: u32,
     encoder: &str,
+    monitor_index: usize,
 ) -> Result<Child, String> {
     let mut cmd = ffmpeg_cmd();
     let filter = format!(
-        "ddagrab=output_idx=0:framerate={fps}:draw_mouse=1,hwdownload,format=bgra,scale={width}:{height}:flags=fast_bilinear,format=yuv420p"
+        "ddagrab=output_idx={monitor_index}:framerate={fps}:draw_mouse=1,hwdownload,format=bgra,scale={width}:{height}:flags=fast_bilinear,format=yuv420p"
     );
     cmd.args([
         "-y",
@@ -559,6 +561,7 @@ impl ActiveReplayBuffer {
         exe_name: Option<String>,
         effective: EffectiveSessionConfig,
         caps: &EncoderCapabilities,
+        monitor_index: usize,
     ) -> Result<Self, String> {
         let session_dir = Path::new(cache_dir).join("replay_live");
         let _ = fs::remove_dir_all(&session_dir);
@@ -572,7 +575,7 @@ impl ActiveReplayBuffer {
         let seg_pattern = session_dir.join("seg_%06d.ts");
 
         let filter = format!(
-            "ddagrab=output_idx=0:framerate={fps}:draw_mouse=1,hwdownload,format=bgra,scale={width}:{height}:flags=fast_bilinear,format=yuv420p",
+            "ddagrab=output_idx={monitor_index}:framerate={fps}:draw_mouse=1,hwdownload,format=bgra,scale={width}:{height}:flags=fast_bilinear,format=yuv420p",
             width = w,
             height = h
         );
@@ -692,6 +695,22 @@ impl ActiveReplayBuffer {
             .filter_map(|p| fs::metadata(p).ok())
             .map(|m| m.len())
             .sum()
+    }
+
+    pub fn audio_levels(&self) -> (f32, f32) {
+        let sys = self
+            .sys_audio
+            .lock()
+            .as_ref()
+            .map(|h| f32::from_bits(h.level_bits.load(Ordering::Relaxed)))
+            .unwrap_or(0.0);
+        let mic = self
+            .mic_audio
+            .lock()
+            .as_ref()
+            .map(|h| f32::from_bits(h.level_bits.load(Ordering::Relaxed)))
+            .unwrap_or(0.0);
+        (sys, mic)
     }
 
     pub fn add_bookmark(&mut self, label: Option<String>) -> Bookmark {
@@ -1108,6 +1127,7 @@ mod tests {
             eff,
             &caps,
             Arc::new(AtomicBool::new(false)),
+            0,
         )
         .expect("start recording");
 
@@ -1158,6 +1178,7 @@ mod tests {
             eff,
             &caps,
             Arc::new(AtomicBool::new(false)),
+            0,
         )
         .expect("start recording");
 

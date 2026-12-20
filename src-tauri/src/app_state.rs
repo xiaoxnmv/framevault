@@ -28,6 +28,8 @@ pub struct RuntimeSnapshot {
     pub mic_muted: bool,
     pub buffer: RingBufferStats,
     pub recording_elapsed_ms: u64,
+    pub speaker_level: f32,
+    pub mic_level: f32,
     pub last_screenshot_path: Option<String>,
     pub last_saved_clip: Option<ClipMetadata>,
     pub status_message: String,
@@ -80,6 +82,20 @@ impl AppState {
         }
     }
 
+    fn resolve_monitor_index(&self, target_monitor_id: &str) -> usize {
+        if target_monitor_id == "primary" {
+            return self
+                .monitors
+                .iter()
+                .position(|m| m.is_primary)
+                .unwrap_or(0);
+        }
+        self.monitors
+            .iter()
+            .position(|m| m.id == target_monitor_id || m.device_name == target_monitor_id)
+            .unwrap_or(0)
+    }
+
     fn recompute_mode(&self) -> SessionMode {
         let has_replay = self.active_replay.lock().is_some();
         let has_rec = self.active_recording.lock().is_some();
@@ -102,18 +118,29 @@ impl AppState {
         let mic_muted = self.mic_muted.load(Ordering::Relaxed);
         let mut buffer = self.ring_buffer.lock().stats();
 
+        let mut speaker_level = 0.0f32;
+        let mut mic_level = 0.0f32;
+
         if let Some(ref replay) = *self.active_replay.lock() {
             buffer.buffered_duration_ms = replay.buffered_seconds() * 1000;
             buffer.disk_used_bytes = replay.buffered_bytes() as usize;
             buffer.max_duration_ms = (replay.max_duration_secs as u64) * 1000;
+            let (s, m) = replay.audio_levels();
+            speaker_level = speaker_level.max(s);
+            mic_level = mic_level.max(m);
         }
 
-        let recording_elapsed_ms = self
-            .active_recording
-            .lock()
-            .as_ref()
-            .map(|r| r.started_at.elapsed().as_millis() as u64)
-            .unwrap_or(0);
+        let recording_elapsed_ms = if let Some(ref r) = *self.active_recording.lock() {
+            if let Some(ref h) = r.sys_audio {
+                speaker_level = speaker_level.max(f32::from_bits(h.level_bits.load(Ordering::Relaxed)));
+            }
+            if let Some(ref h) = r.mic_audio {
+                mic_level = mic_level.max(f32::from_bits(h.level_bits.load(Ordering::Relaxed)));
+            }
+            r.started_at.elapsed().as_millis() as u64
+        } else {
+            0
+        };
 
         let last_screenshot_path = self.last_screenshot_path.lock().clone();
         let last_saved_clip = self.last_saved_clip.lock().clone();
@@ -127,6 +154,8 @@ impl AppState {
             mic_muted,
             buffer,
             recording_elapsed_ms,
+            speaker_level,
+            mic_level,
             last_screenshot_path,
             last_saved_clip,
             status_message,
@@ -145,6 +174,7 @@ impl AppState {
             let game_name = self.active_game_name.lock().clone();
             let exe_name = self.active_exe_name.lock().clone();
             let effective = cfg.resolve_effective_config(exe_name.as_deref(), None);
+            let mon_idx = self.resolve_monitor_index(&effective.video.target_monitor_id);
             match ActiveReplayBuffer::start(
                 &cfg.storage.cache_dir,
                 cfg.replay.duration_seconds,
@@ -152,6 +182,7 @@ impl AppState {
                 exe_name,
                 effective,
                 &self.encoder_caps,
+                mon_idx,
             ) {
                 Ok(replay) => {
                     *self.active_replay.lock() = Some(replay);
@@ -205,6 +236,7 @@ impl AppState {
             let game_name = self.active_game_name.lock().clone();
             let exe_name = self.active_exe_name.lock().clone();
             let effective = cfg.resolve_effective_config(exe_name.as_deref(), None);
+            let mon_idx = self.resolve_monitor_index(&effective.video.target_monitor_id);
             match ActiveRecording::start(
                 &cfg.storage.output_dir,
                 game_name,
@@ -212,6 +244,7 @@ impl AppState {
                 effective,
                 &self.encoder_caps,
                 Arc::clone(&self.mic_muted),
+                mon_idx,
             ) {
                 Ok(rec) => {
                     *self.status_message.lock() = format!(

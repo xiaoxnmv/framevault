@@ -29,6 +29,7 @@ pub struct WasapiCaptureHandle {
     stop_flag: Arc<AtomicBool>,
     join: Option<JoinHandle<Result<u64, String>>>,
     pub output_wav: PathBuf,
+    pub level_bits: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl WasapiCaptureHandle {
@@ -164,18 +165,23 @@ pub fn start_wasapi_capture(
     }
 
     let stop_flag = Arc::new(AtomicBool::new(false));
+    let level_bits = Arc::new(std::sync::atomic::AtomicU32::new(0.0f32.to_bits()));
     let thread_stop = Arc::clone(&stop_flag);
+    let thread_level = Arc::clone(&level_bits);
     let thread_path = output_wav.clone();
 
     let join = std::thread::Builder::new()
         .name(format!("wasapi-{source:?}"))
-        .spawn(move || run_wasapi_loop(source, device_id, thread_path, thread_stop, muted))
+        .spawn(move || {
+            run_wasapi_loop(source, device_id, thread_path, thread_stop, muted, thread_level)
+        })
         .map_err(|e| format!("启动音频采集线程失败: {e}"))?;
 
     Ok(WasapiCaptureHandle {
         stop_flag,
         join: Some(join),
         output_wav,
+        level_bits,
     })
 }
 
@@ -196,6 +202,7 @@ fn run_wasapi_loop(
     output_wav: PathBuf,
     stop_flag: Arc<AtomicBool>,
     muted: Option<Arc<AtomicBool>>,
+    level_bits: Arc<std::sync::atomic::AtomicU32>,
 ) -> Result<u64, String> {
     use std::fs::File;
     use std::io::{Seek, SeekFrom, Write};
@@ -359,6 +366,7 @@ fn run_wasapi_loop(
                 pcm_scratch.clear();
                 let frames = num_frames as usize;
                 let out_ch = out_channels as usize;
+                let mut peak = 0.0f32;
 
                 if is_silent || data_ptr.is_null() {
                     pcm_scratch.resize(frames * out_ch * 2, 0u8);
@@ -371,6 +379,10 @@ fn run_wasapi_loop(
                         for c in 0..out_ch {
                             let sample = floats[f * src_channels + c.min(src_channels - 1)]
                                 .clamp(-1.0, 1.0);
+                            let abs = sample.abs();
+                            if abs > peak {
+                                peak = abs;
+                            }
                             let s16 = (sample * 32767.0) as i16;
                             pcm_scratch.extend_from_slice(&s16.to_le_bytes());
                         }
@@ -383,12 +395,18 @@ fn run_wasapi_loop(
                     for f in 0..frames {
                         for c in 0..out_ch {
                             let s16 = samples[f * src_channels + c.min(src_channels - 1)];
+                            let abs = (s16 as f32).abs() / 32768.0;
+                            if abs > peak {
+                                peak = abs;
+                            }
                             pcm_scratch.extend_from_slice(&s16.to_le_bytes());
                         }
                     }
                 } else {
                     pcm_scratch.resize(frames * out_ch * 2, 0u8);
                 }
+
+                level_bits.store(peak.to_bits(), Ordering::Relaxed);
 
                 let _ = capture.ReleaseBuffer(num_frames);
                 if file.write_all(&pcm_scratch).is_ok() {
@@ -410,6 +428,7 @@ fn run_wasapi_loop(
         }
 
         let _ = client.Stop();
+        level_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
 
         // Patch final RIFF WAVE header.
         let data_len = total_pcm_bytes.min(u32::MAX as u64) as u32;

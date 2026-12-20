@@ -35,7 +35,7 @@ export function App() {
     refreshAll().catch(console.error);
     const timer = window.setInterval(() => {
       api.getSnapshot().then(setSnapshot).catch(() => {});
-    }, 1500);
+    }, 500);
     return () => window.clearInterval(timer);
   }, []);
 

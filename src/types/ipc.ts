@@ -209,6 +209,8 @@ export interface RuntimeSnapshot {
   mic_muted: boolean;
   buffer: RingBufferStats;
   recording_elapsed_ms: number;
+  speaker_level: number;
+  mic_level: number;
   last_screenshot_path: string | null;
   last_saved_clip: ClipMetadata | null;
   status_message: string;

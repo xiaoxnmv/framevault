@@ -235,6 +235,31 @@ export function DashboardPage({
           <div className="text-[11px] text-desk-dim">
             {t("dash.sepFormat")}：{snapshot.effective.audio.separate_format.toUpperCase()}
           </div>
+          {/* Live flat VU meters proving real audio is entering capture */}
+          <div className="space-y-1.5 pt-2 border-t border-desk-border">
+            <div className="flex items-center gap-2 text-[10px] font-mono text-desk-dim">
+              <span className="w-10 shrink-0">{isEn ? "SPK" : "扬声器"}</span>
+              <div className="flex-1 h-1.5 bg-desk-bg border border-desk-border">
+                <div
+                  className="h-full bg-desk-ok transition-all duration-100"
+                  style={{ width: `${Math.min(100, Math.round(snapshot.speaker_level * 100))}%` }}
+                />
+              </div>
+              <span className="w-8 text-right">{Math.round(snapshot.speaker_level * 100)}%</span>
+            </div>
+            <div className="flex items-center gap-2 text-[10px] font-mono text-desk-dim">
+              <span className="w-10 shrink-0">{isEn ? "MIC" : "麦克风"}</span>
+              <div className="flex-1 h-1.5 bg-desk-bg border border-desk-border">
+                <div
+                  className={`h-full transition-all duration-100 ${
+                    snapshot.mic_muted ? "bg-desk-warn" : "bg-desk-accent"
+                  }`}
+                  style={{ width: `${Math.min(100, Math.round(snapshot.mic_level * 100))}%` }}
+                />
+              </div>
+              <span className="w-8 text-right">{Math.round(snapshot.mic_level * 100)}%</span>
+            </div>
+          </div>
         </div>
 
         <div className="bg-desk-panel border border-desk-border p-4 space-y-2">
